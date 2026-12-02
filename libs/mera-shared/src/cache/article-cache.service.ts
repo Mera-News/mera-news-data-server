@@ -46,6 +46,11 @@ export interface ArticleCacheEntry {
   // --- translation delta ---
   title_en_internal_only?: string;
   description_en_internal_only?: string;
+  /** Canonical (v3) English fields, written alongside the `_internal_only`
+   * legacy names so a reader that selects only `title_en`/`description_en`
+   * still gets the translation. */
+  title_en?: string;
+  description_en?: string;
   embedding_text_source?: 'english_original' | 'english_translation';
   translationSkipReason?: string;
   /** ISO timestamp captured by the translate step. */

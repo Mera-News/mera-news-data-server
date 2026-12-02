@@ -206,6 +206,8 @@ export class TranslateArticleService {
           articleId: id,
           title_en_internal_only: title,
           description_en_internal_only: description,
+          title_en: title,
+          description_en: description,
           embedding_text_source: 'english_original',
           translationSkipReason: 'Article is in English',
           translationCompletedAt: nowIso,
@@ -283,6 +285,8 @@ export class TranslateArticleService {
           articleId: item.id,
           title_en_internal_only: out.title_en,
           description_en_internal_only: out.description_en ?? '',
+          title_en: out.title_en,
+          description_en: out.description_en ?? '',
           embedding_text_source: 'english_translation',
           translationCompletedAt: nowIso,
         };

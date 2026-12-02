@@ -365,6 +365,10 @@ export class DatabaseProjectorService {
     const set: Record<string, unknown> = {
       title_en_internal_only: entry.title_en_internal_only,
       description_en_internal_only: entry.description_en_internal_only ?? '',
+      // Canonical v3 English fields: same value as the legacy names, so both
+      // reader generations see the translation.
+      title_en: entry.title_en,
+      description_en: entry.description_en ?? '',
       embedding_article_data_retrieval: entry.retrievalVector,
       // Canonical field name (NO `_internal_only` suffix — that variant
       // is v3 drift). Undeclared on the schema → strict:false persists it.
