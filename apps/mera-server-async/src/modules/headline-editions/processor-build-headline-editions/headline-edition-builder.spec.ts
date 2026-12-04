@@ -781,7 +781,13 @@ describe('buildScopeEdition cards', () => {
       }),
     ]);
     expect(entry.cards).toEqual([
-      { articleId: 'en-20-img', lang: 'en', score: 20, image: true },
+      {
+        articleId: 'en-20-img',
+        lang: 'en',
+        score: 20,
+        image: true,
+        country: null,
+      },
     ]);
   });
 
@@ -831,7 +837,13 @@ describe('buildScopeEdition cards', () => {
     expect(entries).toHaveLength(2);
     for (const e of entries) {
       expect(e.cards).toEqual([
-        { articleId: e.articleId, lang: null, score: null, image: false },
+        {
+          articleId: e.articleId,
+          lang: null,
+          score: null,
+          image: false,
+          country: null,
+        },
       ]);
     }
   });
@@ -846,8 +858,69 @@ describe('buildScopeEdition cards', () => {
       { scoreBySource: scores },
     );
     expect(entry.cards).toEqual([
-      { articleId: 'solo', lang: 'de', score: 41, image: false },
+      { articleId: 'solo', lang: 'de', score: 41, image: false, country: null },
     ]);
+  });
+
+  it('adds a card per country and language for publishers scored 50 or more', () => {
+    const meta = new Map<string, HeadlineSourceMeta>();
+    const placed = (
+      id: string,
+      country: string,
+      extra: Partial<HeadlineArticleInput> & { score?: number },
+    ) => {
+      meta.set(`src-${id}`, { country, publisherKey: `p-${id}` });
+      return art({ _id: id, ...extra });
+    };
+    const members = [
+      placed('us-90', 'USA', {
+        lang: 'en',
+        score: 90,
+        image_url: 'https://i/1',
+      }),
+      placed('in-70', 'IND', { lang: 'en', score: 70 }),
+      placed('in-60-img', 'IND', {
+        lang: 'en',
+        score: 60,
+        image_url: 'https://i/2',
+      }),
+      placed('in-40', 'IND', {
+        lang: 'hi',
+        score: 40,
+        image_url: 'https://i/3',
+      }),
+      placed('wire-95', 'GLOBAL', { lang: 'en', score: 95 }),
+    ];
+    const [entry] = buildScopeEdition(
+      'GLOBAL',
+      members,
+      linksFor(members.map((m) => m._id)),
+      cl,
+      100,
+      { scoreBySource: scores, sourceMeta: meta },
+    );
+    const byId = new Map(entry.cards.map((c) => [c.articleId, c]));
+    // en: the language card (image, then score) is us-90; IND:en adds in-60-img
+    // (image first among the 50+); hi has only in-40, its language card, no country card needed.
+    expect([...byId.keys()].sort()).toEqual(['in-40', 'in-60-img', 'us-90']);
+    expect(byId.get('in-60-img')?.country).toBe('IND');
+    expect(byId.get('us-90')?.country).toBe('USA');
+    expect(byId.get('in-40')?.country).toBe('IND');
+  });
+
+  it('never gives a wire outlet a country', () => {
+    const meta = new Map<string, HeadlineSourceMeta>([
+      ['src-w', { country: 'GLOBAL', publisherKey: 'w' }],
+    ]);
+    const [entry] = buildScopeEdition(
+      'GLOBAL',
+      [art({ _id: 'w', lang: 'en', score: 99 })],
+      linkMap([]),
+      clusterMap([]),
+      100,
+      { scoreBySource: scores, sourceMeta: meta },
+    );
+    expect(entry.cards[0].country).toBeNull();
   });
 
   it('builds cards only for the entries the cap keeps', () => {

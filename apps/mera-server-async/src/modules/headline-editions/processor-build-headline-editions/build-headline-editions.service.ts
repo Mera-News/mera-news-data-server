@@ -314,6 +314,7 @@ export class BuildHeadlineEditionsService {
           ...(c.lang !== null ? { lang: c.lang } : {}),
           ...(c.score !== null ? { score: c.score } : {}),
           ...(c.image ? { image: true } : {}),
+          ...(c.country !== null ? { country: c.country } : {}),
         })),
         breadthScore: e.breadthScore ?? null,
         marketCount: e.marketCount ?? null,

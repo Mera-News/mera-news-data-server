@@ -132,12 +132,17 @@ export { PublicationProfile } from './publication-profile/dto/publication-profil
 
 // World headlines
 export { WorldHeadlinesService } from './world-headlines/world-headlines.service';
-export { parseReaderLanguage } from './world-headlines/reader-language';
+export {
+  parseReaderLanguage,
+  parseReaderCountries,
+  MAX_READER_COUNTRIES,
+} from './world-headlines/reader-language';
 export {
   READER_LANGUAGE_MIN_SCORE,
   readingRank,
   pickEditionCard,
   orderEditionForLanguage,
+  type EditionReader,
   type EditionCardLike,
   type EditionEntryLike,
 } from './world-headlines/reading-rank';

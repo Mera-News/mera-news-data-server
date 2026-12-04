@@ -71,6 +71,7 @@ export class WorldHeadlinesService {
     windowHours: number = DEFAULT_HEADLINE_VIEW_WINDOW_HOURS,
     canonicalTopicIds: string[] = [],
     language: string | null = null,
+    countries: ReadonlySet<string> | null = null,
   ): Promise<WorldHeadlinesResponse> {
     const edition = await this.editionModel
       .findOne({ scopeKey: toHeadlineScopeKey(countryCode) })
@@ -159,7 +160,7 @@ export class WorldHeadlinesService {
     }
 
     // Topic filter and facets above stay keyed on the stored article id; only the shown card and order follow the language.
-    const ordered = orderEditionForLanguage(filtered, language);
+    const ordered = orderEditionForLanguage(filtered, language, countries);
     const offset = after ? decodeCursor(after) : 0;
     const hasNextPage = offset + first < ordered.length;
     return {

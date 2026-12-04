@@ -23,6 +23,10 @@ export class HeadlineEditionCard {
   // True when the article has an image. Absent when it has none.
   @Prop({ type: Boolean })
   image?: boolean;
+
+  // The source's alpha-3 country. Absent for wire outlets and unknown sources.
+  @Prop({ type: String })
+  country?: string;
 }
 
 export const HeadlineEditionCardSchema =

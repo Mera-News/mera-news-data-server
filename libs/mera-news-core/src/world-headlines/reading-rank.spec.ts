@@ -39,33 +39,43 @@ const shown = (entries: { articleId: Types.ObjectId }[]) =>
 describe('readingRank', () => {
   it('ranks in four tiers, then by score', () => {
     // 1: reader language, 50 or more, image
-    expect(readingRank(card('a', 'pt', 50), 'pt')).toBe(3050);
+    expect(readingRank(card('a', 'pt', 50), { language: 'pt' })).toBe(4050);
     // 2: translatable on the phone, image (a reader-language card under 50 included)
-    expect(readingRank(card('b', 'pt', 49), 'pt')).toBe(2049);
-    expect(readingRank(card('c', 'hi', 10), 'pt')).toBe(2010);
+    expect(readingRank(card('b', 'pt', 49), { language: 'pt' })).toBe(3049);
+    expect(readingRank(card('c', 'hi', 10), { language: 'pt' })).toBe(3010);
     // 3: any language, image
-    expect(readingRank(card('d', 'or', 100), 'pt')).toBe(1100);
-    expect(readingRank(card('e', undefined, 100), 'pt')).toBe(1100);
+    expect(readingRank(card('d', 'or', 100), { language: 'pt' })).toBe(2100);
+    expect(readingRank(card('e', undefined, 100), { language: 'pt' })).toBe(
+      2100,
+    );
     // 4: no image, in any language
-    expect(readingRank(card('f', 'pt', 100, false), 'pt')).toBe(100);
-    expect(readingRank(card('g', 'en', 100, false), 'pt')).toBe(100);
+    expect(readingRank(card('f', 'pt', 100, false), { language: 'pt' })).toBe(
+      100,
+    );
+    expect(readingRank(card('g', 'en', 100, false), { language: 'pt' })).toBe(
+      100,
+    );
   });
 
   it('counts an unscored report as 0 and never as a reader-language match', () => {
-    expect(readingRank(card('u', 'pt'), 'pt')).toBe(2000);
-    expect(readingRank(card('n', 'pt', Number.NaN), 'pt')).toBe(2000);
-    expect(readingRank(card('x', 'or', undefined, false), 'pt')).toBe(0);
+    expect(readingRank(card('u', 'pt'), { language: 'pt' })).toBe(3000);
+    expect(readingRank(card('n', 'pt', Number.NaN), { language: 'pt' })).toBe(
+      3000,
+    );
+    expect(
+      readingRank(card('x', 'or', undefined, false), { language: 'pt' }),
+    ).toBe(0);
   });
 
   it('treats the older tags language detection uses as translatable', () => {
     for (const lang of ['iw', 'in', 'fil', 'nb', 'nn', 'he', 'tl', 'no']) {
-      expect(readingRank(card(lang, lang, 0), 'pt')).toBe(2000);
+      expect(readingRank(card(lang, lang, 0), { language: 'pt' })).toBe(3000);
     }
   });
 
   it('counts a card in the reader language the phone cannot translate as readable', () => {
-    expect(readingRank(card('or40', 'or', 40), 'or')).toBe(2040);
-    expect(readingRank(card('or40x', 'or', 40), 'pt')).toBe(1040);
+    expect(readingRank(card('or40', 'or', 40), { language: 'or' })).toBe(3040);
+    expect(readingRank(card('or40x', 'or', 40), { language: 'pt' })).toBe(2040);
   });
 });
 
@@ -77,6 +87,40 @@ describe('canonicalLanguage', () => {
     expect(canonicalLanguage('NB')).toBe('no');
     expect(canonicalLanguage('fil')).toBe('tl');
     expect(canonicalLanguage(null)).toBe('');
+  });
+});
+
+describe('readingRank for reader countries', () => {
+  const reader = { language: 'en', countries: new Set(['IND', 'NLD']) };
+  const at = (
+    name: string,
+    lang: string,
+    score: number | undefined,
+    country: string | undefined,
+    image = true,
+  ): EditionCardLike => ({ ...card(name, lang, score, image), country });
+
+  it('puts a reader-country report in the reader language first, an image above none', () => {
+    expect(readingRank(at('a', 'en', 60, 'IND'), reader)).toBe(6260);
+    expect(readingRank(at('b', 'en', 90, 'IND', false), reader)).toBe(6090);
+  });
+
+  it('puts a reader-country report in a phone-translatable language second', () => {
+    expect(readingRank(at('c', 'hi', 60, 'IND'), reader)).toBe(5260);
+    expect(readingRank(at('d', 'nl', 50, 'NLD', false), reader)).toBe(5050);
+  });
+
+  it('gives no country step under 50, outside the countries, or in an untranslatable language', () => {
+    expect(readingRank(at('e', 'en', 49, 'IND'), reader)).toBe(3049);
+    expect(readingRank(at('f', 'en', 90, 'USA'), reader)).toBe(4090);
+    expect(readingRank(at('g', 'or', 90, 'IND'), reader)).toBe(2090);
+    expect(readingRank(at('h', 'en', 90, undefined), reader)).toBe(4090);
+  });
+
+  it('ranks country cards like any other without reader countries', () => {
+    expect(readingRank(at('i', 'en', 60, 'IND'), { language: 'en' })).toBe(
+      4060,
+    );
   });
 });
 
@@ -145,6 +189,26 @@ describe('pickEditionCard', () => {
     expect(pickEditionCard(nb, 'no')).toEqual(id('nb60'));
   });
 
+  it('shows a reader-country copy over a better-scored one with an image', () => {
+    const countries = new Set(['IND', 'NLD']);
+    const usa = { ...card('usa90', 'en', 90), country: 'USA' };
+    const indEn = { ...card('indEn60', 'en', 60, false), country: 'IND' };
+    const indHi = { ...card('indHi60', 'hi', 60), country: 'IND' };
+    expect(
+      pickEditionCard(entry('usa90', [usa, indHi, indEn]), 'en', countries),
+    ).toEqual(id('indEn60'));
+    expect(
+      pickEditionCard(entry('usa90', [usa, indHi]), 'en', countries),
+    ).toEqual(id('indHi60'));
+    expect(pickEditionCard(entry('usa90', [usa, indHi]), 'en')).toEqual(
+      id('usa90'),
+    );
+    const nl40 = { ...card('nl40', 'nl', 40), country: 'NLD' };
+    expect(
+      pickEditionCard(entry('usa90', [usa, nl40]), 'en', countries),
+    ).toEqual(id('usa90'));
+  });
+
   it('treats a card from an edition built before the image flag as imageless', () => {
     const e = entry('old', [
       { articleId: id('old'), lang: 'en', score: 40 },
@@ -197,6 +261,21 @@ describe('orderEditionForLanguage', () => {
       'legacy',
       'frNoImage',
     ]);
+  });
+
+  it('moves reader-country stories up with the reader-language ones, in edition order', () => {
+    const countries = new Set(['IND']);
+    const edition = [
+      entry('usLow', [{ ...card('usLow', 'en', 30), country: 'USA' }]),
+      entry('ind', [
+        { ...card('us90', 'en', 90), country: 'USA' },
+        { ...card('indHi', 'hi', 70, false), country: 'IND' },
+      ]),
+      entry('en80', [{ ...card('en80', 'en', 80), country: 'GBR' }]),
+    ];
+    const ordered = orderEditionForLanguage(edition, 'en', countries);
+    expect(ordered.map((e) => e.story)).toEqual(['ind', 'en80', 'usLow']);
+    expect(shown(ordered)).toEqual(['indHi', 'en80', 'usLow']);
   });
 
   it('copies entries and leaves the input as it was', () => {

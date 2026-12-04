@@ -622,6 +622,11 @@ type Query {
   worldHeadlines(
     after: String
     canonicalTopicIds: [ID!]
+
+    """
+    The reader's countries as alpha-3 codes, at most 10. With a language, a story first shows its best report scored well enough from one of these countries, in the reader's language and then in a language phones translate on device (an image first), and such stories come first with the reader-language ones. Absent: no country preference.
+    """
+    countries: [String!]
     countryCode: String
     first: Int = 20
 

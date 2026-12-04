@@ -50,6 +50,7 @@ const EXPECTED_OPERATIONS = [
   'GetTopHeadlinesForCountryWindowed',
   'GetWorldHeadlines',
   'GetWorldHeadlinesForLanguage',
+  'GetWorldHeadlinesForReader',
   'NewsServerStatus',
   'PlaceSearch',
   'PublicationProfile',

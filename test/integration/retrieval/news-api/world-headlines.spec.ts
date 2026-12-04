@@ -331,7 +331,7 @@ describe('world headlines for a reader language', () => {
   beforeEach(() => api.resetDb());
 
   const QUERY =
-    'query($first: Int, $after: String, $lang: String, $ids: [ID!]) { worldHeadlines(countryCode: "GLOBAL", first: $first, after: $after, language: $lang, canonicalTopicIds: $ids) { headlines { article { _id } } facets { topicId count } pageInfo { hasNextPage endCursor } } }';
+    'query($first: Int, $after: String, $lang: String, $ids: [ID!], $countries: [String!]) { worldHeadlines(countryCode: "GLOBAL", first: $first, after: $after, language: $lang, canonicalTopicIds: $ids, countries: $countries) { headlines { article { _id } } facets { topicId count } pageInfo { hasNextPage endCursor } } }';
   const read = (variables: Record<string, unknown> = {}) =>
     api.gql<Headlines>(QUERY, variables);
   const shown = (res: Awaited<ReturnType<typeof read>>) => {
@@ -477,6 +477,58 @@ describe('world headlines for a reader language', () => {
     expect(shown(await read({ lang: 'pt' }))).toEqual(
       [first, enImage].map(idOf),
     );
+  });
+
+  it('shows a reader-country copy first and moves its story up', async () => {
+    const [top, usImage, indEn, indHi, nl40, other, usLow] = [
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+    ];
+    const at = (
+      id: Types.ObjectId,
+      lang: string,
+      score: number,
+      country: string,
+      image = true,
+    ) => ({ ...card(id, lang, score, image), country });
+    await seedHeadlineEdition(api.connection, 'GLOBAL', [
+      entry(top, [at(top, 'en', 30, 'USA')]),
+      // An Indian English 60 without an image beats a US English 90 with one.
+      entry(usImage, [
+        at(usImage, 'en', 90, 'USA'),
+        at(indEn, 'en', 60, 'IND', false),
+      ]),
+      // An Indian Hindi 60 beats a US English copy.
+      entry(other, [at(other, 'en', 80, 'USA'), at(indHi, 'hi', 60, 'IND')]),
+      // A Dutch copy under 50 falls through to the usual steps.
+      entry(nl40, [
+        at(nl40, 'nl', 40, 'NLD'),
+        at(usLow, 'en', 30, 'USA', false),
+      ]),
+    ]);
+    const res = await read({ lang: 'en', countries: ['IND', 'nld'] });
+    expect(shown(res)).toEqual([indEn, indHi, top, nl40].map(idOf));
+    // Without countries: today's picks and order.
+    expect(shown(await read({ lang: 'en' }))).toEqual(
+      [usImage, other, top, nl40].map(idOf),
+    );
+  });
+
+  it('refuses more than 10 countries or a code that is not alpha-3', async () => {
+    const many = Array.from(
+      { length: 11 },
+      (_, i) => `A${String.fromCharCode(65 + i)}C`,
+    );
+    const tooMany = await read({ lang: 'en', countries: many });
+    expect(tooMany.body.errors?.[0].extensions?.code).toBe('BAD_REQUEST');
+    expect(tooMany.body.errors?.[0].message).not.toContain('AAC');
+    const alpha2 = await read({ lang: 'en', countries: ['IN'] });
+    expect(alpha2.body.errors?.[0].extensions?.code).toBe('BAD_REQUEST');
   });
 
   it('serves a legacy edition without cards as it is', async () => {

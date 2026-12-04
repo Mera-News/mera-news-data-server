@@ -57,6 +57,13 @@ export const HEADLINE_GLOBAL_MARKET_CAP = 4.0;
  */
 export const HEADLINE_GLOBAL_SOLO_MARKET_WEIGHT = 1.0;
 
+/**
+ * A reader-country pick needs a publisher scored at least this. Mirrors
+ * READER_LANGUAGE_MIN_SCORE in libs/mera-news-core reading-rank.ts (async does
+ * not import news-core).
+ */
+export const READER_COUNTRY_MIN_SCORE = 50;
+
 /** Where a scope's article came from, for the breadth score. */
 export interface HeadlineSourceMeta {
   /** publication-source `country_code`. */
@@ -125,6 +132,8 @@ export interface HeadlineCardOutput {
   lang: string | null;
   score: number | null;
   image: boolean;
+  /** The source's alpha-3 country; null for wire outlets and unknown sources. */
+  country: string | null;
 }
 
 /** One ordered output slot. Ids are hex strings; the service maps to ObjectId. */
@@ -317,6 +326,12 @@ export function buildScopeEdition(
   // kept: clusters come first in `ordered`, then singletons in kept order.
   const scoreOf = (a: HeadlineArticleInput): number | null =>
     options.scoreBySource?.get(a.publicationSourceId) ?? null;
+  const countryOf = (a: HeadlineArticleInput): string | null => {
+    const country = sourceMeta?.get(a.publicationSourceId)?.country;
+    return country && country !== WIRE_COUNTRY_CODE
+      ? country.toUpperCase()
+      : null;
+  };
   ordered.forEach((entry, index) => {
     entry.rank = index;
     entry.cards = buildCards(
@@ -324,6 +339,7 @@ export function buildScopeEdition(
         ? membersByCluster.get(entry.clusterId!)!
         : [keptSingletons[index - clusterEntries.length]],
       scoreOf,
+      countryOf,
     );
   });
 
@@ -410,38 +426,57 @@ function compareRepresentative(
 }
 
 /**
- * One card per language: within a language an article with an image wins,
- * then the highest score (an unscored article loses to any scored one, a score
- * of 0 included), ties go to representative order. Cards are returned in the
- * representative order of their articles.
+ * The cards a reader's pick chooses from, in representative order:
+ * - one per language: the article with an image, then the highest score (an
+ *   unscored article loses to any scored one, a score of 0 included);
+ * - one per country and language, among articles scored
+ *   READER_COUNTRY_MIN_SCORE or more: an image first, then the highest score.
+ *   Lower-scored articles can never win a reader-country pick, so they get no
+ *   card of their own. Wire outlets and unknown sources have no country.
+ * An article that wins both is one card. Ties go to representative order.
  */
 function buildCards(
   members: HeadlineArticleInput[],
   scoreOf: (a: HeadlineArticleInput) => number | null,
+  countryOf: (a: HeadlineArticleInput) => string | null,
 ): HeadlineCardOutput[] {
-  const best = new Map<
-    string | null,
-    { article: HeadlineArticleInput; score: number | null; image: boolean }
-  >();
+  type Held = {
+    article: HeadlineArticleInput;
+    score: number | null;
+    image: boolean;
+  };
+  const better = (image: boolean, score: number | null, held?: Held) =>
+    !held ||
+    (image && !held.image) ||
+    (image === held.image && (score ?? -1) > (held.score ?? -1));
+  const byLang = new Map<string | null, Held>();
+  const byCountryLang = new Map<string, Held>();
   for (const m of [...members].sort(compareRepresentative)) {
-    const key = m.lang ?? null;
     const score = scoreOf(m);
     const image = !!m.image_url;
-    const held = best.get(key);
-    if (
-      !held ||
-      (image && !held.image) ||
-      (image === held.image && (score ?? -1) > (held.score ?? -1))
-    ) {
-      best.set(key, { article: m, score, image });
+    const langKey = m.lang ?? null;
+    if (better(image, score, byLang.get(langKey))) {
+      byLang.set(langKey, { article: m, score, image });
+    }
+    const country = countryOf(m);
+    if (country && score !== null && score >= READER_COUNTRY_MIN_SCORE) {
+      const key = `${country}:${m.lang ?? ''}`;
+      if (better(image, score, byCountryLang.get(key))) {
+        byCountryLang.set(key, { article: m, score, image });
+      }
     }
   }
-  return [...best.values()]
+  const unique = new Map<string, Held>();
+  for (const held of [...byLang.values(), ...byCountryLang.values()]) {
+    unique.set(held.article._id, held);
+  }
+  return [...unique.values()]
     .sort((a, b) => compareRepresentative(a.article, b.article))
     .map(({ article, score, image }) => ({
       articleId: article._id,
       lang: article.lang ?? null,
       score,
       image,
+      country: countryOf(article),
     }));
 }

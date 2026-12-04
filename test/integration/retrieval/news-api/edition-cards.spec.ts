@@ -12,6 +12,7 @@ type Card = {
   lang?: string;
   score?: number;
   image?: boolean;
+  country?: string;
 };
 type RawEdition = {
   entries: { articleId: { toString(): string }; cards?: Card[] }[];
@@ -78,6 +79,8 @@ describe('headline edition cards', () => {
     expect(byLang.get('fr')?.image).toBe(true);
     expect(byLang.get('fr')).not.toHaveProperty('score');
     expect(byLang.get('en')).not.toHaveProperty('image');
+    // Every card carries its source's country.
+    for (const c of cards) expect(c.country).toBe('NLD');
     expect(byLang.get('nl')).toBeDefined();
     expect(byLang.get('nl')).not.toHaveProperty('score');
     for (const view of edition.views) {

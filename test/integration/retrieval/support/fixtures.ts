@@ -218,6 +218,7 @@ export async function seedHeadlineEdition(
           lang?: string;
           score?: number;
           image?: boolean;
+          country?: string;
         }[];
       }
   >,

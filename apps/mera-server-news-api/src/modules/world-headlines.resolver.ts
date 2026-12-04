@@ -8,6 +8,7 @@ import {
   WorldHeadlinesResponse,
   WorldHeadlinesService,
   parseReaderLanguage,
+  parseReaderCountries,
 } from '@mera/news-core';
 import { assertOffsetCursor } from './cursor-guard';
 
@@ -74,9 +75,17 @@ export class WorldHeadlinesResolver {
         "The reader's language as a base language tag, such as en or hi. Each story shows the first of: its best-scored report in that language with an image, when one scores well enough; its best-scored report with an image in a language phones translate on device; its best-scored report with an image; its best-scored report. Stories shown in the reader's language come first, then the rest, each group in the usual order. Absent: the edition's own order and reports.",
     })
     language?: string,
+    @Args('countries', {
+      type: () => [String],
+      nullable: true,
+      description:
+        "The reader's countries as alpha-3 codes, at most 10. With a language, a story first shows its best report scored well enough from one of these countries, in the reader's language and then in a language phones translate on device (an image first), and such stories come first with the reader-language ones. Absent: no country preference.",
+    })
+    countries?: string[],
   ): Promise<WorldHeadlinesResponse> {
     assertCaps(countryCode, after, canonicalTopicIds ?? []);
     const readerLanguage = parseReaderLanguage(language);
+    const readerCountries = parseReaderCountries(countries);
     const window = windowHours ?? DEFAULT_HEADLINE_VIEW_WINDOW_HOURS;
     if (!(HEADLINE_VIEW_WINDOWS_HOURS as readonly number[]).includes(window)) {
       throw new GraphQLError(
@@ -98,6 +107,7 @@ export class WorldHeadlinesResolver {
       window,
       canonicalTopicIds ?? [],
       readerLanguage,
+      readerCountries,
     );
   }
 }
