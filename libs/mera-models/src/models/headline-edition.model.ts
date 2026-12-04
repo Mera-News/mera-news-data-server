@@ -19,6 +19,10 @@ export class HeadlineEditionCard {
   // The publisher's reading score. Absent when it has none.
   @Prop({ type: Number })
   score?: number;
+
+  // True when the article has an image. Absent when it has none.
+  @Prop({ type: Boolean })
+  image?: boolean;
 }
 
 export const HeadlineEditionCardSchema =

@@ -32,15 +32,15 @@ describe('For You headline stories for a reader language', () => {
       {
         articleId: aEn,
         cards: [
-          { articleId: aEn, lang: 'en', score: 70 },
-          { articleId: aFr, lang: 'fr', score: 30 },
+          { articleId: aEn, lang: 'en', score: 70, image: true },
+          { articleId: aFr, lang: 'fr', score: 30, image: true },
         ],
       },
       {
         articleId: b,
         cards: [
-          { articleId: b, lang: 'en', score: 20 },
-          { articleId: c, lang: 'fr', score: 80 },
+          { articleId: b, lang: 'en', score: 20, image: true },
+          { articleId: c, lang: 'fr', score: 80, image: true },
         ],
       },
     ]);

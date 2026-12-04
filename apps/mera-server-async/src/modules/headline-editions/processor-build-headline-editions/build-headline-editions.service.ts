@@ -313,6 +313,7 @@ export class BuildHeadlineEditionsService {
           articleId: new Types.ObjectId(c.articleId),
           ...(c.lang !== null ? { lang: c.lang } : {}),
           ...(c.score !== null ? { score: c.score } : {}),
+          ...(c.image ? { image: true } : {}),
         })),
         breadthScore: e.breadthScore ?? null,
         marketCount: e.marketCount ?? null,
@@ -346,7 +347,8 @@ export class BuildHeadlineEditionsService {
         );
         listsByView.set(viewHours, viewList);
         totalEntries += viewList.length;
-        for (const e of viewList) if (e.clusterId) shownClusters.add(e.clusterId);
+        for (const e of viewList)
+          if (e.clusterId) shownClusters.add(e.clusterId);
       }
       listsByScope.set(scopeKey, listsByView);
       this.logger.log(
@@ -361,7 +363,8 @@ export class BuildHeadlineEditionsService {
 
     // Distinct publishers per shown cluster, over the whole pool whatever the scope or view: the
     // count a story card shows beside the cluster size.
-    for (const id of shownClusters) publishersByCluster.set(id, new Set<string>());
+    for (const id of shownClusters)
+      publishersByCluster.set(id, new Set<string>());
     for (const article of globalPool) {
       const set = publishersByCluster.get(
         linksByArticleId.get(article._id)?.clusterId ?? '',

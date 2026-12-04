@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import {
+  canonicalLanguage,
   EditionCardLike,
   orderEditionForLanguage,
   pickEditionCard,
@@ -15,14 +16,17 @@ const id = (name: string): Types.ObjectId => {
   }
   return value;
 };
+/** A card with an image unless `image` is false. */
 const card = (
   name: string,
   lang?: string,
   score?: number,
+  image = true,
 ): EditionCardLike => ({
   articleId: id(name),
   ...(lang !== undefined ? { lang } : {}),
   ...(score !== undefined ? { score } : {}),
+  ...(image ? { image } : {}),
 });
 const entry = (stored: string, cards?: EditionCardLike[]) => ({
   articleId: id(stored),
@@ -33,29 +37,54 @@ const shown = (entries: { articleId: Types.ObjectId }[]) =>
   entries.map((e) => [...ids].find(([, v]) => v.equals(e.articleId))![0]);
 
 describe('readingRank', () => {
-  it('ranks an unscored report 0 in any language', () => {
-    expect(readingRank(null, true)).toBe(0);
-    expect(readingRank(undefined, false)).toBe(0);
-    expect(readingRank(Number.NaN, true)).toBe(0);
+  it('ranks in four tiers, then by score', () => {
+    // 1: reader language, 50 or more, image
+    expect(readingRank(card('a', 'pt', 50), 'pt')).toBe(3050);
+    // 2: translatable on the phone, image (a reader-language card under 50 included)
+    expect(readingRank(card('b', 'pt', 49), 'pt')).toBe(2049);
+    expect(readingRank(card('c', 'hi', 10), 'pt')).toBe(2010);
+    // 3: any language, image
+    expect(readingRank(card('d', 'or', 100), 'pt')).toBe(1100);
+    expect(readingRank(card('e', undefined, 100), 'pt')).toBe(1100);
+    // 4: no image, in any language
+    expect(readingRank(card('f', 'pt', 100, false), 'pt')).toBe(100);
+    expect(readingRank(card('g', 'en', 100, false), 'pt')).toBe(100);
   });
 
-  it('adds the reader-language tier only at 50 or more', () => {
-    expect(readingRank(49, true)).toBe(49);
-    expect(readingRank(50, true)).toBe(1050);
-    expect(readingRank(100, false)).toBe(100);
-    expect(readingRank(0, true)).toBe(0);
+  it('counts an unscored report as 0 and never as a reader-language match', () => {
+    expect(readingRank(card('u', 'pt'), 'pt')).toBe(2000);
+    expect(readingRank(card('n', 'pt', Number.NaN), 'pt')).toBe(2000);
+    expect(readingRank(card('x', 'or', undefined, false), 'pt')).toBe(0);
+  });
+
+  it('treats the older tags language detection uses as translatable', () => {
+    for (const lang of ['iw', 'in', 'fil', 'nb', 'nn', 'he', 'tl', 'no']) {
+      expect(readingRank(card(lang, lang, 0), 'pt')).toBe(2000);
+    }
+  });
+
+  it('counts a card in the reader language the phone cannot translate as readable', () => {
+    expect(readingRank(card('or40', 'or', 40), 'or')).toBe(2040);
+    expect(readingRank(card('or40x', 'or', 40), 'pt')).toBe(1040);
+  });
+});
+
+describe('canonicalLanguage', () => {
+  it('resolves aliases, regions and underscores', () => {
+    expect(canonicalLanguage('iw')).toBe('he');
+    expect(canonicalLanguage('he-IL')).toBe('he');
+    expect(canonicalLanguage('pt_BR')).toBe('pt');
+    expect(canonicalLanguage('NB')).toBe('no');
+    expect(canonicalLanguage('fil')).toBe('tl');
+    expect(canonicalLanguage(null)).toBe('');
   });
 });
 
 describe('pickEditionCard', () => {
-  const cards = [card('en70', 'en', 70), card('fr60', 'fr', 60)];
-
-  it('keeps the stored article without a language, cards or any score', () => {
+  it('keeps the stored article without a language or without cards', () => {
+    const cards = [card('en70', 'en', 70), card('fr60', 'fr', 60)];
     expect(pickEditionCard(entry('rep', cards), null)).toEqual(id('rep'));
     expect(pickEditionCard(entry('rep'), 'fr')).toEqual(id('rep'));
-    expect(
-      pickEditionCard(entry('rep', [card('x', 'fr'), card('y', 'de')]), 'de'),
-    ).toEqual(id('rep'));
   });
 
   it('shows a reader-language report of 50 or more over a score-100 one in another language', () => {
@@ -70,6 +99,28 @@ describe('pickEditionCard', () => {
     expect(pickEditionCard(low, 'fr')).toEqual(id('r45'));
   });
 
+  it('prefers a phone-translatable report with an image over a better-scored one the phone cannot translate', () => {
+    const e = entry('or95', [card('or95', 'or', 95), card('hi40', 'hi', 40)]);
+    expect(pickEditionCard(e, 'pt')).toEqual(id('hi40'));
+  });
+
+  it('prefers any report with an image over a better-scored one without', () => {
+    const e = entry('en99', [
+      card('en99', 'en', 99, false),
+      card('pt90', 'pt', 90, false),
+      card('or10', 'or', 10),
+    ]);
+    expect(pickEditionCard(e, 'pt')).toEqual(id('or10'));
+  });
+
+  it('falls to the best score when no report has an image', () => {
+    const e = entry('en30', [
+      card('en30', 'en', 30, false),
+      card('or60', 'or', 60, false),
+    ]);
+    expect(pickEditionCard(e, 'pt')).toEqual(id('or60'));
+  });
+
   it('keeps the stored card order on equal ranks', () => {
     const a = card('a70', 'en', 70);
     const b = card('b70', 'de', 70);
@@ -77,29 +128,47 @@ describe('pickEditionCard', () => {
     expect(pickEditionCard(entry('b70', [b, a]), 'fr')).toEqual(id('b70'));
   });
 
-  it('gives an unscored reader-language report no language effect', () => {
-    const zero = card('z0', 'de', 0);
-    const none = card('wfr', 'fr');
-    expect(pickEditionCard(entry('z0', [zero, none]), 'fr')).toEqual(id('z0'));
-    expect(pickEditionCard(entry('wfr', [none, zero]), 'fr')).toEqual(
-      id('wfr'),
+  it('keeps the first card when nothing is scored and every card ties', () => {
+    const e = entry('x', [card('x', 'fr'), card('y', 'de')]);
+    expect(pickEditionCard(e, 'de')).toEqual(id('x'));
+  });
+
+  it('matches the reader language across aliases', () => {
+    const e = entry('en90', [card('en90', 'en', 90), card('iw80', 'iw', 80)]);
+    expect(pickEditionCard(e, 'he')).toEqual(id('iw80'));
+    const ordered = orderEditionForLanguage(
+      [entry('first', [card('first', 'en', 10)]), e],
+      'he',
     );
+    expect(shown(ordered)).toEqual(['iw80', 'first']);
+    const nb = entry('nb60', [card('en99', 'en', 99), card('nb60', 'nb', 60)]);
+    expect(pickEditionCard(nb, 'no')).toEqual(id('nb60'));
+  });
+
+  it('treats a card from an edition built before the image flag as imageless', () => {
+    const e = entry('old', [
+      { articleId: id('old'), lang: 'en', score: 40 },
+      { articleId: id('oldFr'), lang: 'fr', score: 90 },
+    ]);
+    expect(pickEditionCard(e, 'fr')).toEqual(id('oldFr'));
   });
 });
 
 describe('orderEditionForLanguage', () => {
-  it('returns the same list without a language or without any score', () => {
+  it('returns the same list without a language', () => {
     const plain = [
       entry('p1', [card('p1', 'en')]),
       entry('p2', [card('p2', 'fr')]),
     ];
     expect(orderEditionForLanguage(plain, null)).toBe(plain);
-    expect(orderEditionForLanguage(plain, 'fr')).toBe(plain);
-    const legacy = [entry('l1'), entry('l2')];
-    expect(orderEditionForLanguage(legacy, 'fr')).toBe(legacy);
   });
 
-  it('puts qualifying reader-language stories first and keeps edition order in both tiers', () => {
+  it('serves a legacy edition without cards in its stored order and reports', () => {
+    const legacy = [entry('l1'), entry('l2')];
+    expect(shown(orderEditionForLanguage(legacy, 'fr'))).toEqual(['l1', 'l2']);
+  });
+
+  it('puts reader-language stories first and keeps edition order in both groups', () => {
     const edition = [
       entry('big', [card('big', 'en', 10)]),
       entry('other100', [card('other100', 'de', 100)]),
@@ -107,6 +176,7 @@ describe('orderEditionForLanguage', () => {
       entry('fr55', [card('fr55', 'fr', 55)]),
       entry('legacy'),
       entry('enRep', [card('enRep', 'en', 20), card('fr95', 'fr', 95)]),
+      entry('frNoImage', [card('frNoImage', 'fr', 99, false)]),
     ];
     const ordered = orderEditionForLanguage(edition, 'fr');
     expect(ordered.map((e) => e.story)).toEqual([
@@ -116,6 +186,7 @@ describe('orderEditionForLanguage', () => {
       'other100',
       'frLow',
       'legacy',
+      'frNoImage',
     ]);
     expect(shown(ordered)).toEqual([
       'fr55',
@@ -124,6 +195,7 @@ describe('orderEditionForLanguage', () => {
       'other100',
       'frLow',
       'legacy',
+      'frNoImage',
     ]);
   });
 

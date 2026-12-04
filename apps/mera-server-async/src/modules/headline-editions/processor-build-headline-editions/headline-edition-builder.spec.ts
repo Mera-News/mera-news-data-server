@@ -745,14 +745,44 @@ describe('buildScopeEdition cards', () => {
         lang: 'en',
         score: 60,
         image_url: 'https://i/1',
+        createdAt: new Date('2026-07-20T10:00:00Z'),
+        pubDate: new Date('2026-07-20T10:00:00Z'),
       }),
-      art({ _id: 'en-90', lang: 'en', score: 90 }),
+      art({
+        _id: 'en-90',
+        lang: 'en',
+        score: 90,
+        image_url: 'https://i/2',
+        createdAt: new Date('2026-07-20T08:00:00Z'),
+        pubDate: new Date('2026-07-20T08:00:00Z'),
+      }),
       art({ _id: 'fr-x', lang: 'fr' }),
     ]);
     expect(entry.articleId).toBe('en-60');
     expect(entry.cards).toHaveLength(2);
     expect(entry.cards.find((c) => c.lang === 'en')?.articleId).toBe('en-90');
     expect(entry.cards.find((c) => c.lang === 'fr')?.score).toBeNull();
+  });
+
+  it('prefers an article with an image over a better score in the same language', () => {
+    const entry = build([
+      art({ _id: 'en-90', lang: 'en', score: 90 }),
+      art({
+        _id: 'en-20-img',
+        lang: 'en',
+        score: 20,
+        image_url: 'https://i/1',
+      }),
+      art({
+        _id: 'en-10-img',
+        lang: 'en',
+        score: 10,
+        image_url: 'https://i/2',
+      }),
+    ]);
+    expect(entry.cards).toEqual([
+      { articleId: 'en-20-img', lang: 'en', score: 20, image: true },
+    ]);
   });
 
   it('breaks a score tie in representative order', () => {
@@ -773,7 +803,7 @@ describe('buildScopeEdition cards', () => {
   it('treats unscored as lower than a score of 0', () => {
     const entry = build([
       art({ _id: 'zero', lang: 'en', score: 0 }),
-      art({ _id: 'none', lang: 'en', image_url: 'https://i/1' }),
+      art({ _id: 'none', lang: 'en' }),
     ]);
     expect(entry.cards.map((c) => c.articleId)).toEqual(['zero']);
   });
@@ -801,7 +831,7 @@ describe('buildScopeEdition cards', () => {
     expect(entries).toHaveLength(2);
     for (const e of entries) {
       expect(e.cards).toEqual([
-        { articleId: e.articleId, lang: null, score: null },
+        { articleId: e.articleId, lang: null, score: null, image: false },
       ]);
     }
   });
@@ -815,7 +845,9 @@ describe('buildScopeEdition cards', () => {
       100,
       { scoreBySource: scores },
     );
-    expect(entry.cards).toEqual([{ articleId: 'solo', lang: 'de', score: 41 }]);
+    expect(entry.cards).toEqual([
+      { articleId: 'solo', lang: 'de', score: 41, image: false },
+    ]);
   });
 
   it('builds cards only for the entries the cap keeps', () => {

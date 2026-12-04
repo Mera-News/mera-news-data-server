@@ -71,7 +71,7 @@ export class WorldHeadlinesResolver {
       type: () => String,
       nullable: true,
       description:
-        "The reader's language as a base language tag, such as en or hi. Each story shows its best-scored report in that language when one scores well enough, otherwise its best-scored report in any language. Stories shown in the reader's language come first, then the rest, each group in the usual order. Absent: the edition's own order and reports.",
+        "The reader's language as a base language tag, such as en or hi. Each story shows the first of: its best-scored report in that language with an image, when one scores well enough; its best-scored report with an image in a language phones translate on device; its best-scored report with an image; its best-scored report. Stories shown in the reader's language come first, then the rest, each group in the usual order. Absent: the edition's own order and reports.",
     })
     language?: string,
   ): Promise<WorldHeadlinesResponse> {

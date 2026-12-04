@@ -343,10 +343,16 @@ describe('world headlines for a reader language', () => {
     const source = await seedSource(api.connection);
     return seedArticle(api.connection, { source });
   }
-  const card = (articleId: Types.ObjectId, lang?: string, score?: number) => ({
+  const card = (
+    articleId: Types.ObjectId,
+    lang?: string,
+    score?: number,
+    image = true,
+  ) => ({
     articleId,
     ...(lang ? { lang } : {}),
     ...(score !== undefined ? { score } : {}),
+    ...(image ? { image } : {}),
   });
   const entry = (
     articleId: Types.ObjectId,
@@ -420,6 +426,57 @@ describe('world headlines for a reader language', () => {
       entry(b, [card(b, 'en')]),
     ]);
     expect(shown(await read({ lang: 'fr' }))).toEqual(shown(await read()));
+  });
+
+  it('falls back to a phone-translatable card with an image, then any card with an image, then the best score', async () => {
+    const [odia, hindi, englishNoImage, other, scoreOnly, best] = [
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+      await article(),
+    ];
+    await seedHeadlineEdition(api.connection, 'GLOBAL', [
+      // A Portuguese reader: no Portuguese card, so the translatable Hindi card
+      // with an image beats a better-scored Odia one and an imageless English one.
+      entry(odia, [
+        card(odia, 'or', 95),
+        card(hindi, 'hi', 40),
+        card(englishNoImage, 'en', 90, false),
+      ]),
+      // Nothing translatable has an image: any card with an image wins.
+      entry(other, [
+        card(englishNoImage, 'en', 99, false),
+        card(other, 'or', 10),
+      ]),
+      // No image anywhere: the best score wins.
+      entry(scoreOnly, [
+        card(scoreOnly, 'en', 30, false),
+        card(best, 'or', 60, false),
+      ]),
+    ]);
+    expect(shown(await read({ lang: 'pt' }))).toEqual(
+      [hindi, other, best].map(idOf),
+    );
+  });
+
+  it('gives a reader-language card without an image no head start', async () => {
+    const [first, ptNoImage, enImage] = [
+      await article(),
+      await article(),
+      await article(),
+    ];
+    await seedHeadlineEdition(api.connection, 'GLOBAL', [
+      entry(first, [card(first, 'en', 20)]),
+      entry(ptNoImage, [
+        card(ptNoImage, 'pt', 90, false),
+        card(enImage, 'en', 10),
+      ]),
+    ]);
+    expect(shown(await read({ lang: 'pt' }))).toEqual(
+      [first, enImage].map(idOf),
+    );
   });
 
   it('serves a legacy edition without cards as it is', async () => {

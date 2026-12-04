@@ -124,6 +124,7 @@ export interface HeadlineCardOutput {
   articleId: string;
   lang: string | null;
   score: number | null;
+  image: boolean;
 }
 
 /** One ordered output slot. Ids are hex strings; the service maps to ObjectId. */
@@ -409,10 +410,10 @@ function compareRepresentative(
 }
 
 /**
- * One card per language: within a language the highest score wins (an
- * unscored article loses to any scored one, a score of 0 included), ties go to
- * representative order. Cards are returned in the representative order of
- * their articles.
+ * One card per language: within a language an article with an image wins,
+ * then the highest score (an unscored article loses to any scored one, a score
+ * of 0 included), ties go to representative order. Cards are returned in the
+ * representative order of their articles.
  */
 function buildCards(
   members: HeadlineArticleInput[],
@@ -420,21 +421,27 @@ function buildCards(
 ): HeadlineCardOutput[] {
   const best = new Map<
     string | null,
-    { article: HeadlineArticleInput; score: number | null }
+    { article: HeadlineArticleInput; score: number | null; image: boolean }
   >();
   for (const m of [...members].sort(compareRepresentative)) {
     const key = m.lang ?? null;
     const score = scoreOf(m);
+    const image = !!m.image_url;
     const held = best.get(key);
-    if (!held || (score ?? -1) > (held.score ?? -1)) {
-      best.set(key, { article: m, score });
+    if (
+      !held ||
+      (image && !held.image) ||
+      (image === held.image && (score ?? -1) > (held.score ?? -1))
+    ) {
+      best.set(key, { article: m, score, image });
     }
   }
   return [...best.values()]
     .sort((a, b) => compareRepresentative(a.article, b.article))
-    .map(({ article, score }) => ({
+    .map(({ article, score, image }) => ({
       articleId: article._id,
       lang: article.lang ?? null,
       score,
+      image,
     }));
 }

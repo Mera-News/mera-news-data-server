@@ -213,7 +213,12 @@ export async function seedHeadlineEdition(
     | Types.ObjectId
     | {
         articleId: Types.ObjectId;
-        cards?: { articleId: Types.ObjectId; lang?: string; score?: number }[];
+        cards?: {
+          articleId: Types.ObjectId;
+          lang?: string;
+          score?: number;
+          image?: boolean;
+        }[];
       }
   >,
 ): Promise<void> {
