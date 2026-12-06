@@ -197,8 +197,8 @@ export class RSSFeedService {
               // sketched. That rule assumed a proxy-infrastructure status would
               // open the pool breaker and thereby arm this fallback for the
               // whole catalogue; it does not, because 407 is not in
-              // EGRESS_FAULT_STATUSES and a 407 is shed by the latch before it
-              // ever reaches here. Passing false would instead disable the
+              // EGRESS_FAULT_STATUSES. A refused account (407 on every entry)
+              // latches the pool, and the latch fetches direct on its own path. Passing false would instead disable the
               // PRE-EXISTING 403/5xx fallback, which is a different mechanism
               // and a real loss of feed availability.
               allowDirectFallback: true,

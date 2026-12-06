@@ -78,12 +78,22 @@ const PER_COUNTRY_INSTANCES = 4;
 const BODY_SNIPPET_BYTES = 200;
 
 /**
- * How long the infra latch sheds before releasing ONE probe.
+ * How long the infra latch keeps feeds off the pool before releasing ONE probe.
  *
  * Deliberately the breaker's own half-open interval, so the two recovery
  * cadences match by construction rather than by two numbers that agree today.
  */
 const INFRA_PROBE_INTERVAL_MS = DEFAULT_PROXY_EGRESS_BREAKER.halfOpenAfterMs;
+
+/**
+ * How often `proxy_infra_error` repeats while the pool keeps refusing us.
+ *
+ * Once per episode was not enough: the alert on it opened and closed within
+ * minutes while a refused account kept the pool down for a day. Repeating it
+ * keeps the alert open until the account is fixed, and at one line per five
+ * minutes it stays a handful of lines an hour, never one per probe.
+ */
+const INFRA_RELOG_INTERVAL_MS = 5 * 60_000;
 
 /** Window over which distinct faulting proxy entries are counted. */
 const INFRA_INSTANCE_WINDOW_MS =
@@ -98,8 +108,8 @@ const INFRA_INSTANCE_WINDOW_MS =
  * globally on its first fault.
  *
  * Without the threshold a 3% egress failure presents as a 100% ingest outage:
- * any single 407 sheds everything for the probe interval, and at ~8 rps a
- * rotation of 32 entries produces enough faults per cycle for those shed
+ * any single 407 sends everything direct for the probe interval, and at ~8 rps a
+ * rotation of 32 entries produces enough faults per cycle for those
  * windows to cover it end to end. The symptom (all ingest stopped) points
  * nowhere near the cause (one malformed entry during a secret rotation).
  *
@@ -200,9 +210,9 @@ export class AxiosService {
 
   // ── Proxy-infrastructure latch ──────────────────────────────────────────
   //
-  // Owns BOTH detection and shedding for a proxy quota or credential event,
-  // deliberately as one mechanism. The breaker cannot do this job: once the
-  // latch sheds, it sheds BEFORE `breaker.execute()`, which starves the
+  // Owns BOTH detection and the switch to direct fetching for a proxy quota or
+  // credential event, deliberately as one mechanism. The breaker cannot do
+  // this job: once latched, feeds leave BEFORE `breaker.execute()`, which starves the
   // SamplingBreaker of numerator and denominator alike. Throughput through it
   // collapses to one probe per interval (~0.067 rps) against `minimumRps: 3`,
   // so it could never open however bad the fault fraction looked, and its
@@ -218,13 +228,12 @@ export class AxiosService {
    */
   private probeInFlight = false;
   /**
-   * Whether the current infra episode has already been logged. SEPARATE state
-   * from the latch on purpose: sharing them would re-emit `proxy_infra_error`
-   * on every re-latch, so a three-hour storm would produce ~720 lines instead
-   * of one, and the only signal that detects a quota event at all would be
-   * filtered as noise by whoever had to read the logs during it.
+   * When `proxy_infra_error` was last logged in the current episode; null when
+   * not yet. SEPARATE state from the latch on purpose: sharing them would
+   * re-emit the line on every re-latch (~720 lines in a three-hour storm), so
+   * it repeats on its own interval instead.
    */
-  private infraEpisodeLogged = false;
+  private infraLoggedAt: number | null = null;
   /** Last fault time per PROXY_URLS index, for the distinct-entry threshold. */
   private readonly infraFaultsByInstance = new Map<number, number>();
 
@@ -557,9 +566,9 @@ export class AxiosService {
 
     const gate = this.claimEgress();
     if (gate === 'shed') {
-      // The pool is known bad. Writing nothing at all is the point: the caller
-      // turns this into a silent shed rather than a feed-attributable failure.
-      throw new ProxyEgressUnavailableError();
+      // The pool is known bad (the account is refused): fetch direct so ingest
+      // carries on while someone fixes the account.
+      return this.callDirectWhileLatched<T>(config, opts);
     }
 
     try {
@@ -570,6 +579,37 @@ export class AxiosService {
       if (gate === 'probe') {
         this.probeInFlight = false;
       }
+    }
+  }
+
+  /**
+   * The fetch while the pool is latched: one direct request, as a gated feed
+   * makes. A refused proxy account says nothing about the feed, so any direct
+   * failure is still a shed (no failure counted against the feed), and so is
+   * every fetch when the direct path is switched off.
+   *
+   * At concurrency 48 this sends the whole catalogue direct, with no per-host
+   * cap. That is the chosen trade: the egress addresses are the platform's,
+   * not fixed ones of our own that a site could ban, and stale news for the
+   * length of a proxy outage costs more than the odd site that refuses us.
+   */
+  private async callDirectWhileLatched<T>(
+    config: AxiosRequestConfig,
+    opts: ProxyCallOptions,
+  ): Promise<AxiosResponse<T>> {
+    if (!this.directFallbackEnabled || opts.allowDirectFallback === false) {
+      throw new ProxyEgressUnavailableError();
+    }
+    try {
+      const response = await this.callWithoutProxy<T>(config);
+      opts.onVia?.('direct');
+      return response;
+    } catch (error) {
+      // A refusal is about the address, not the proxy, so it is the answer.
+      if (findEgressRefusal(error)) {
+        throw error;
+      }
+      throw new ProxyEgressUnavailableError();
     }
   }
 
@@ -627,7 +667,7 @@ export class AxiosService {
         // `blocked` path it takes today rather than the whole catalogue
         // stopping.
         if (this.recordInfraFault(fault)) {
-          throw new ProxyEgressUnavailableError();
+          return this.callDirectWhileLatched<T>(config, opts);
         }
       } else if (!circuitOpen && (error as ProxyRequestError)?.response) {
         // CLEAN PROBE = REACHABILITY, NOT SUCCESS. Any origin response at all,
@@ -1028,7 +1068,7 @@ export class AxiosService {
 
   /**
    * Record one proxy-infrastructure fault. Returns whether the pool is now
-   * latched (and therefore whether this call should shed).
+   * latched (and therefore whether this call should go direct).
    */
   private recordInfraFault(fault: ProxyInfraFault): boolean {
     const now = Date.now();
@@ -1049,16 +1089,17 @@ export class AxiosService {
 
     this.latchedUntil = now + INFRA_PROBE_INTERVAL_MS;
 
-    // ONE line per episode, not one per re-latch. `direct_fetch_used` goes
-    // QUIET during a 407 storm (407 is not retryable, so the fallback is never
-    // attempted) and the breaker never opens on it, so this line is the ONLY
-    // signal that will ever detect a quota event. Emitting it per probe would
-    // produce ~720 lines across a three-hour storm and get it filtered, which
-    // would leave the failure mode undetectable again. Do not simplify this
-    // into an `onBreak` hook: that would have caught nothing during the real
-    // event this was built from.
-    if (!this.infraEpisodeLogged) {
-      this.infraEpisodeLogged = true;
+    // This line is the ONLY signal of a refused account: the breaker never
+    // opens on it, and with feeds going direct ingest looks healthy. So it
+    // repeats every INFRA_RELOG_INTERVAL_MS while faults keep arriving, never
+    // per probe (that would be ~720 lines in three hours and get filtered).
+    // Do not simplify this into an `onBreak` hook: that would have caught
+    // nothing during the real event this was built from.
+    if (
+      this.infraLoggedAt === null ||
+      now - this.infraLoggedAt >= INFRA_RELOG_INTERVAL_MS
+    ) {
+      this.infraLoggedAt = now;
       this.jobLogger.warn('proxy_infra_error', {
         status: fault.status,
         code: fault.code,
@@ -1079,7 +1120,7 @@ export class AxiosService {
       return;
     }
     this.latchedUntil = null;
-    this.infraEpisodeLogged = false;
+    this.infraLoggedAt = null;
   }
 
   /**
