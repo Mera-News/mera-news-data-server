@@ -20,18 +20,20 @@ export interface LinkTopicToClusterJobData {
 }
 
 @Processor(QueueName.LINK_TOPIC_TO_CLUSTERS, {
-  concurrency: 3,
+  concurrency: 6,
   lockDuration: 180000, // 3 minutes - must be >= job timeout for stall detection
-  // Each job runs an Atlas $vectorSearch; cap job starts to spread the hourly batch and avoid pinning mongot CPU
-  limiter: { max: 3, duration: 1000 },
+  // Each job runs an Atlas $vectorSearch; cap job starts to spread the hourly
+  // batch and avoid pinning search CPU. At 3/s a ~5,200-topic batch took ~29
+  // min with the database's CPU at 10-18% through it, so 6/s halves the run.
+  limiter: { max: 6, duration: 1000 },
 })
 export class LinkTopicToClusterProcessor extends MeraWorkerHost {
   private readonly logger = new Logger(LinkTopicToClusterProcessor.name);
   private readonly jobTimeout =
     QUEUE_TIMEOUTS['link-topic-to-clusters'] || 3 * 60 * 1000;
 
-  // The 3 jobs/s limiter means a full hourly batch (~3000 topics) legitimately
-  // waits up to ~20 min; 45 min still expires stragglers before the next
+  // The 6 jobs/s limiter means a full hourly batch (~5,200 topics) legitimately
+  // waits up to ~15 min; 45 min still expires stragglers before the next
   // hour's batch lands at :20.
   protected override maxQueueAgeMs = 45 * 60 * 1000;
 
