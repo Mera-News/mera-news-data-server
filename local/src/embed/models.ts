@@ -10,6 +10,8 @@ export interface ModelSpec {
   licence: 'MIT' | 'Apache-2.0' | 'CC-BY-NC-4.0';
   /** True when the weights' licence allows non-commercial use only. */
   nonCommercial: boolean;
+  /** Bytes a first download fetches at `revision`: the q8 ONNX weights, tokenizer and config files. */
+  downloadBytes: number;
 }
 
 /** Every entry states its licence; a non-commercial one is flagged and announced on download. */
@@ -30,6 +32,7 @@ export const MODELS: Record<string, ModelSpec> = {
     passagePrefix: 'Document: ',
     licence: 'CC-BY-NC-4.0',
     nonCommercial: true,
+    downloadBytes: 264349656,
   },
   'e5-small': {
     id: 'e5-small',
@@ -41,6 +44,7 @@ export const MODELS: Record<string, ModelSpec> = {
     passagePrefix: 'passage: ',
     licence: 'MIT',
     nonCommercial: false,
+    downloadBytes: 135392016,
   },
   'bge-m3': {
     id: 'bge-m3',
@@ -52,6 +56,7 @@ export const MODELS: Record<string, ModelSpec> = {
     passagePrefix: '',
     licence: 'MIT',
     nonCommercial: false,
+    downloadBytes: 586779294,
   },
   'qwen3-0.6b': {
     id: 'qwen3-0.6b',
@@ -64,6 +69,7 @@ export const MODELS: Record<string, ModelSpec> = {
     passagePrefix: '',
     licence: 'Apache-2.0',
     nonCommercial: false,
+    downloadBytes: 624962643,
   },
 };
 

@@ -1,7 +1,7 @@
 import type { Embedder } from '../embed/embedder.ts';
 import type { Store } from '../store/store.ts';
 import { searchArticles } from '../serve/retrieval.ts';
-import { runServe } from '../serve/run.ts';
+import { runServe, type ServeOptions } from '../serve/run.ts';
 
 /** What `search` needs from src/serve/retrieval.ts. */
 export interface SearchHit {
@@ -20,14 +20,7 @@ export type SearchFn = (
 ) => Promise<{ hits: SearchHit[]; empty: 'no_articles_yet' | 'no_match' | null }>;
 
 /** What `serve` needs from src/serve/run.ts. */
-export type ServeFn = (options: {
-  store: Store;
-  embedder: Embedder;
-  port?: number;
-  every?: number;
-  ingest?: () => Promise<unknown>;
-  onEvent: (event: Record<string, unknown>) => void;
-}) => Promise<void>;
+export type ServeFn = (options: ServeOptions) => Promise<void>;
 
 export async function loadSearch(): Promise<SearchFn> {
   return searchArticles;

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { EmbedError } from '../src/embed/embedder.ts';
 import { ERRORS } from '../src/cli/errors.ts';
 import { run, type Deps, type Io } from '../src/cli/run.ts';
@@ -16,7 +17,8 @@ const root = mkdtempSync(join(tmpdir(), 'mera-news-local-cli-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const newHome = () => join(root, `home-${++n}`);
-const FIXTURE = new URL('./fixtures/cli/feeds.json', import.meta.url).pathname;
+const FIXTURE = fileURLToPath(new URL('./fixtures/cli/feeds.json', import.meta.url));
+const LOCAL_DIR = fileURLToPath(new URL('..', import.meta.url));
 
 const rss = (items: { title: string; link: string; description: string; pubDate: string }[]) =>
   `<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>${items
@@ -33,6 +35,8 @@ let base = '';
 before(async () => {
   server = createServer((req, res) => {
     if (req.url === '/ok.xml') res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(HARBOUR);
+    else if (req.url === '/later.xml') res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(rss([{ title: 'A later story', link: 'https://later.example.test/1', description: 'Added after the first fetch.', pubDate: new Date().toUTCString() }]));
+    else if (req.url === '/site') res.writeHead(200, { 'content-type': 'text/html' }).end('<html><head><link rel="alternate" type="application/rss+xml" href="/ok.xml"></head></html>');
     else res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -56,7 +60,7 @@ function cli(home: string, args: string[], env: Record<string, string> = FAKE(8)
     delete clean.MERA_NEWS_LOCAL_TEST_EMBEDDER;
     delete clean.MERA_NEWS_LOCAL_ALLOW_FAKE;
     delete clean.MERA_NEWS_LOCAL_HOME;
-    const child = spawn(process.execPath, ['--import', './scripts/register.mjs', 'src/cli/main.ts', '--home', home, ...args], { cwd: new URL('..', import.meta.url).pathname, env: { ...clean, ...env } });
+    const child = spawn(process.execPath, ['--import', './scripts/register.mjs', 'src/cli/main.ts', '--home', home, ...args], { cwd: LOCAL_DIR, env: { ...clean, ...env } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => (stdout += d));
@@ -80,12 +84,24 @@ async function inProcess(home: string, args: string[], deps: Partial<Deps> = {},
   return { code, stdout, stderr };
 }
 
-/** A home with the loopback feeds and the loopback allowed. */
+/** A home with the loopback feeds and the loopback allowed. A feed that answers 404 is stored directly: adding one checks it. */
 async function readyHome(feeds: string[] = ['/ok.xml']) {
   const home = newHome();
   assert.equal((await cli(home, ['config', 'set', 'feeds.allowHosts', new URL(base).host])).code, 0);
-  for (const f of feeds) assert.equal((await cli(home, ['feeds', 'add', `${base}${f}`, '--country', 'gbr'])).code, 0);
+  for (const f of feeds) {
+    if (f === '/missing.xml') storeFeed(home, `${base}${f}`);
+    else assert.equal((await cli(home, ['feeds', 'add', `${base}${f}`, '--country', 'gbr'])).code, 0);
+  }
   return home;
+}
+
+function storeFeed(home: string, feedUrl: string) {
+  const store = new Store(join(home, 'news.db'));
+  try {
+    store.upsertFeed({ feedUrl, publicationName: '', publicationUrl: null, countryCode: 'GBR', feedLanguageCode: null, publisher: { name: new URL(feedUrl).host, countryCode: 'GBR', websiteUrl: null } });
+  } finally {
+    store.close();
+  }
 }
 
 const countArticles = (home: string) => {
@@ -161,43 +177,50 @@ describe('refusals', () => {
     assert.equal(dims.code, 2);
   });
 
-  it('serve answers the pod operations on 127.0.0.1 and stops on a signal', async () => {
+  it('serve answers the pod operations on 127.0.0.1 and stops when its parent disconnects, or on SIGTERM', async () => {
     const home = newHome();
     await cli(home, ['config', 'set', 'feeds.allowHosts', new URL(base).host]);
     await cli(home, ['feeds', 'add', `${base}/ok.xml`]);
     await cli(home, ['ingest']);
-    const port = await new Promise<number>((resolve) => {
-      const probe = createServer().listen(0, '127.0.0.1', () => {
-        const p = (probe.address() as AddressInfo).port;
-        probe.close(() => resolve(p));
-      });
-    });
-    const clean = { ...process.env };
-    delete clean.MERA_NEWS_LOCAL_HOME;
-    const child = spawn(process.execPath, ['--import', './scripts/register.mjs', 'src/cli/main.ts', '--home', home, 'serve', '--port', String(port)], {
-      cwd: new URL('..', import.meta.url).pathname,
-      env: { ...clean, ...FAKE(8) },
-    });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let err = '';
-        child.stderr.on('data', (c) => {
-          err += c;
-          if (err.includes('"serve_start"')) resolve();
+    // Windows has no SIGTERM a process can catch; disconnect is how a launcher stops it there.
+    for (const stop of process.platform === 'win32' ? ['disconnect'] : ['disconnect', 'SIGTERM']) {
+      const port = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, '127.0.0.1', () => {
+          const p = (probe.address() as AddressInfo).port;
+          probe.close(() => resolve(p));
         });
-        child.once('exit', () => reject(new Error(`serve exited: ${err}`)));
       });
-      const res = await fetch(`http://127.0.0.1:${port}/graphql`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: '{ searchNews(query: "Lighthouse", limit: 3) { _id title_en } newsServerStatus { lastArticleAt } }' }),
+      const clean = { ...process.env };
+      delete clean.MERA_NEWS_LOCAL_HOME;
+      const child = spawn(process.execPath, ['--import', './scripts/register.mjs', 'src/cli/main.ts', '--home', home, 'serve', '--port', String(port)], {
+        cwd: LOCAL_DIR,
+        env: { ...clean, ...FAKE(8) },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       });
-      const body = (await res.json()) as { data: { searchNews: { title_en: string }[]; newsServerStatus: { lastArticleAt: string | null } } };
-      assert.equal(body.data.searchNews[0]!.title_en, 'Lighthouse reopens to visitors after three years of work');
-      assert.ok(body.data.newsServerStatus.lastArticleAt);
-    } finally {
-      child.kill('SIGTERM');
-      await new Promise((resolve) => child.once('exit', resolve));
+      let err = '';
+      const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+      try {
+        await new Promise<void>((resolve, reject) => {
+          child.stderr!.on('data', (c) => {
+            err += c;
+            if (err.includes('"serve_start"')) resolve();
+          });
+          void exited.then(() => reject(new Error(`serve exited: ${err}`)));
+        });
+        const res = await fetch(`http://127.0.0.1:${port}/graphql`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ query: '{ searchNews(query: "Lighthouse", limit: 3) { _id title_en } newsServerStatus { lastArticleAt } }' }),
+        });
+        const body = (await res.json()) as { data: { searchNews: { title_en: string }[]; newsServerStatus: { lastArticleAt: string | null } } };
+        assert.equal(body.data.searchNews[0]!.title_en, 'Lighthouse reopens to visitors after three years of work');
+        assert.ok(body.data.newsServerStatus.lastArticleAt);
+      } finally {
+        if (stop === 'disconnect') child.disconnect();
+        else child.kill('SIGTERM');
+      }
+      assert.equal(await exited, 0, `${stop}: ${err}`);
+      assert.match(err, /"serve_stop"/, stop);
     }
   });
 });
@@ -247,7 +270,7 @@ describe('ingest and status', () => {
     assert.match(text.stdout, /^Working\. 3 articles from 1 of 1 feeds\. Last fetch just now\.\nNext: mera-news-local ingest\n$/);
 
     // A feed added since the fetch is counted as not fetched yet, and a running fetch is named.
-    await cli(home, ['feeds', 'add', 'https://later.example.test/rss.xml']);
+    await cli(home, ['feeds', 'add', `${base}/later.xml`]);
     writeFileSync(join(home, 'news.db.lock'), `${process.pid}\n`);
     try {
       const later = await cli(home, ['status']);
@@ -309,6 +332,20 @@ describe('ingest and status', () => {
 });
 
 describe('feeds', () => {
+  it('add finds the feed behind a site address, and remove drops it or refuses an unknown one', async () => {
+    const home = newHome();
+    await cli(home, ['config', 'set', 'feeds.allowHosts', new URL(base).host]);
+    const added = await cli(home, ['feeds', 'add', `${base}/site`, '--name', 'Harbour Gazette']);
+    assert.equal(added.code, 0, added.stdout);
+    assert.deepEqual([added.json.feed, added.json.created], [`${base}/ok.xml`, true]);
+    assert.deepEqual((await cli(home, ['feeds', 'list'])).json.feeds.map((f: { name: string }) => f.name), ['Harbour Gazette']);
+    const removed = await cli(home, ['feeds', 'remove', `${base}/ok.xml`]);
+    assert.equal(removed.code, 0, removed.stdout);
+    assert.deepEqual((await cli(home, ['feeds', 'list'])).json.feeds, []);
+    const unknown = await cli(home, ['feeds', 'remove', `${base}/ok.xml`]);
+    assert.deepEqual([unknown.code, unknown.json.code], [1, 'feed_unknown']);
+  });
+
   it('loads at most 20 usable feeds by default, one per publication, and warns before loading all', async () => {
     const list = {
       XXA: Array.from({ length: 60 }, (_, i) => ({
@@ -384,16 +421,19 @@ describe('search and serve seams', () => {
     assert.equal(JSON.parse(nomatch.stdout).code, 'no_match');
   });
 
-  it('hands serve the store, an embedder, the port and the interval', async () => {
+  it('hands serve the store, an embedder loader, the port and the interval', async () => {
     let seen: any;
+    let loaded: any;
     const out = await inProcess(newHome(), ['serve', '--port', '8123', '--every', '15'], {
       serve: async (o) => {
         seen = o;
+        loaded = await o.loadEmbedder(() => undefined);
         o.onEvent({ event: 'listening' });
       },
     });
     assert.equal(out.code, 0, out.stdout);
-    assert.deepEqual([seen.port, seen.every, seen.embedder.model], [8123, 15, 'fake-8']);
+    assert.equal(typeof seen.loadEmbedder, 'function');
+    assert.deepEqual([seen.port, seen.every, loaded.model], [8123, 15, 'fake-8']);
     assert.match(out.stderr, /"event":"listening"/);
   });
 });
@@ -410,7 +450,8 @@ describe('the embedding key', () => {
     assert.equal(show.json['embedder.key'], 'set');
     assert.ok(!(show.stdout + show.stderr).includes(KEY));
     assert.ok(!(await inProcess(home, ['config', 'show'], {}, true)).stdout.includes(KEY));
-    assert.equal(statSync(join(home, 'settings.json')).mode & 0o777, 0o600);
+    // Windows reports file modes as 0o666 or 0o444 whatever was asked; the check means something on POSIX only.
+    if (process.platform !== 'win32') assert.equal(statSync(join(home, 'settings.json')).mode & 0o777, 0o600);
     const failing = await inProcess(home, ['search', 'x'], { search: async () => { throw new Error(`The endpoint rejected ${KEY}`); } });
     assert.ok(!failing.stdout.includes(KEY) && !failing.stderr.includes(KEY));
     assert.equal(failing.code, 1);

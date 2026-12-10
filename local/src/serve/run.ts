@@ -1,17 +1,27 @@
 import type { Embedder } from '../embed/embedder.ts';
-import type { Store } from '../store/store.ts';
-import { DEFAULT_PORT, startServer, type RunningServer } from './http.ts';
+import type { IngestEvent } from '../ingest/ingest.ts';
+import { writeLockHolder } from '../ingest/lock.ts';
+import { StoreError, type Store } from '../store/store.ts';
+import type { Control, IngestNowResult } from './control.ts';
+import type { Context } from './graphql.ts';
+import { DEFAULT_PORT, startServer } from './http.ts';
+import { modelProgress, noteIngestEvent, noteModelEvent, type LocalIngestProgress, type ModelFileEvent, type ModelFiles } from './progress.ts';
 
 export interface ServeOptions {
   store: Store;
-  embedder: Embedder;
+  /** Builds the embedder, fetching the model when it is missing; runs after the server listens. */
+  loadEmbedder: (onProgress: (event: ModelFileEvent) => void) => Promise<Embedder>;
+  /** The model the loader is expected to give, for progress before it has: its id and download size. */
+  model: { id: string; downloadBytes?: number };
+  /** Runs one ingest with the loaded embedder, reporting through `onEvent`. */
+  ingest: (embedder: Embedder, onEvent: (event: IngestEvent) => void) => Promise<unknown>;
   port?: number;
-  /** Minutes between ingests; this process is then the only writer. */
+  /** Minutes between ingests. */
   every?: number;
-  /** Runs one ingest; required with `every`. */
-  ingest?: () => Promise<unknown>;
+  /** The control plane's settings; without them the control fields are not served. */
+  control?: { dbPath: string; allowHosts: string[]; feedFile?: string };
   onEvent: (event: Record<string, unknown>) => void;
-  /** Resolves when the server should stop; default a stop signal. */
+  /** Resolves when the server should stop; default a stop signal or the parent dropping its IPC channel. */
   until?: Promise<void>;
 }
 
@@ -19,32 +29,129 @@ const stopSignal = () =>
   new Promise<void>((resolve) => {
     process.once('SIGINT', () => resolve());
     process.once('SIGTERM', () => resolve());
+    // Started by a parent with an IPC channel: stop when it disconnects or goes away.
+    if (process.connected) process.once('disconnect', () => resolve());
   });
 
-/** Serves the store on 127.0.0.1 until stopped, ingesting every `every` minutes when asked. */
+/**
+ * Serves the store on 127.0.0.1 at once, loads the model in the background, and runs
+ * ingests one at a time: at start and every `every` minutes, and when asked.
+ */
 export async function runServe(options: ServeOptions): Promise<void> {
-  const { store, embedder, onEvent } = options;
-  store.assertEmbeddingModel({ id: embedder.model, dims: embedder.dims });
-  const running: RunningServer = await startServer({ store, embedder }, options.port ?? DEFAULT_PORT);
-  onEvent({ event: 'serve_start', url: `http://127.0.0.1:${running.port}/graphql`, port: running.port, every: options.every ?? null });
+  const { store, onEvent } = options;
+  const until = options.until ?? stopSignal();
+  let stopping = false;
+  const stopped = until.then(() => {
+    stopping = true;
+    return null;
+  });
 
-  let timer: NodeJS.Timeout | undefined;
-  let busy: Promise<unknown> = Promise.resolve();
-  if (options.every) {
-    if (!options.ingest) throw new Error('serve --every needs an ingest to run');
-    const ingest = options.ingest;
-    const tick = () => {
-      busy = ingest().catch((error: unknown) => onEvent({ event: 'ingest_error', message: (error as Error).message }));
+  // The model: loading until it resolves and matches the store, failed with a message otherwise.
+  let files: ModelFiles = new Map();
+  let state: 'loading' | 'ready' | 'failed' = 'loading';
+  let message: string | null = null;
+  let modelId = options.model.id;
+  let embedder!: Promise<Embedder>;
+  // Replaced by load() in the same tick the server starts listening, before any request is read.
+  const context: Context = { store, embedder: new Promise<Embedder>(() => undefined) };
+  const load = () => {
+    files = new Map();
+    state = 'loading';
+    message = null;
+    embedder = options
+      .loadEmbedder((event) => {
+        files = noteModelEvent(files, event);
+      })
+      .then((e) => {
+        store.assertEmbeddingModel({ id: e.model, dims: e.dims });
+        modelId = e.model;
+        state = 'ready';
+        onEvent({ event: 'model_ready', model: e.model });
+        return e;
+      })
+      .catch((error: unknown) => {
+        state = 'failed';
+        message = (error as Error).message;
+        onEvent({ event: 'model_error', code: (error as { code?: string }).code ?? 'error', message });
+        throw error;
+      });
+    embedder.catch(() => undefined);
+    context.embedder = embedder;
+  };
+
+  // The ingest queue: one run at a time; requests during a run make one more run after it.
+  let ingest: LocalIngestProgress | null = null;
+  let running: Promise<void> | null = null;
+  let again = false;
+  const runOnce = async () => {
+    const e = await Promise.race([embedder, stopped]);
+    if (!e) return;
+    await options.ingest(e, (event) => {
+      ingest = noteIngestEvent(ingest, event);
+      onEvent({ ...event });
+    });
+  };
+  const kick = () => {
+    if (running) {
+      again = true;
+      return;
+    }
+    // A failed model is loaded again once for each new run.
+    if (state === 'failed') load();
+    running = (async () => {
+      do {
+        again = false;
+        try {
+          await runOnce();
+        } catch (error) {
+          onEvent({ event: 'ingest_error', message: (error as Error).message });
+        } finally {
+          ingest = null;
+        }
+      } while (again && !stopping);
+    })().finally(() => {
+      running = null;
+    });
+  };
+
+  if (options.control) {
+    const { dbPath, allowHosts, feedFile } = options.control;
+    const control: Control = {
+      store,
+      dbPath,
+      allowHosts,
+      feedFile,
+      ingestNow(): IngestNowResult {
+        if (!running && writeLockHolder(dbPath) !== null) {
+          throw new StoreError('store_busy', 'Another Mera News process is fetching feeds into this store now. Try again when it finishes.', 'mera-news-local status');
+        }
+        kick();
+        return { queued: true, running: true };
+      },
+      progress: () => {
+        const downloading = state === 'loading' && [...files.values()].some((f) => f.total > 0 && f.loaded < f.total);
+        return {
+          model: modelProgress(modelId, downloading ? 'downloading' : state, files, options.model.downloadBytes ?? 0, message),
+          ingest,
+        };
+      },
     };
-    tick();
-    timer = setInterval(() => {
-      busy.then(tick, tick);
-    }, options.every * 60_000);
+    context.control = control;
   }
 
-  await (options.until ?? stopSignal());
+  const server = await startServer(context, options.port ?? DEFAULT_PORT);
+  onEvent({ event: 'serve_start', url: `http://127.0.0.1:${server.port}/graphql`, port: server.port, every: options.every ?? null });
+  load();
+
+  let timer: NodeJS.Timeout | undefined;
+  if (options.every) {
+    kick();
+    timer = setInterval(kick, options.every * 60_000);
+  }
+
+  await stopped;
   if (timer) clearInterval(timer);
-  await busy.catch(() => undefined);
-  await running.close();
+  await running;
+  await server.close();
   onEvent({ event: 'serve_stop' });
 }

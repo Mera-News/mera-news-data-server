@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createFakeEmbedder } from '../embed/fake.ts';
 import type { Embedder } from '../embed/embedder.ts';
 import { EmbedError } from '../embed/embedder.ts';
-import { createLocalEmbedder, ensureModel } from '../embed/local.ts';
+import { createLocalEmbedder, ensureModel, type Progress } from '../embed/local.ts';
 import { licenceNotice } from '../embed/models.ts';
 import { DEFAULT_MODEL, MODELS } from '../embed/models.ts';
 import { createOpenAiCompatibleEmbedder } from '../embed/openai-compatible.ts';
@@ -70,6 +70,8 @@ export interface EmbedderRequest {
   /** Fetch the model first when it is missing; otherwise a missing model is a refusal. */
   download?: boolean;
   onProgress?: (event: Record<string, unknown>) => void;
+  /** Each file's bytes as the model library reports them, for a caller that tracks the download. */
+  onFileProgress?: (progress: Progress) => void;
 }
 
 const mb = (bytes: number) => Math.round((bytes / 1048576) * 10) / 10;
@@ -111,7 +113,10 @@ export async function downloadModel(r: EmbedderRequest, model: string): Promise<
   await ensureModel({
     model,
     cacheDir: r.home.models,
-    onProgress: (p) => r.onProgress?.({ event: 'model_download', done_mb: mb(p.doneBytes), total_mb: mb(p.totalBytes) }),
+    onProgress: (p) => {
+      r.onFileProgress?.(p);
+      r.onProgress?.({ event: 'model_download', done_mb: mb(p.doneBytes), total_mb: mb(p.totalBytes) });
+    },
   });
   const notice = licenceNotice(model);
   if (notice) r.onProgress?.({ event: 'licence_notice', model, message: notice });

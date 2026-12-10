@@ -79,6 +79,10 @@ test('registry: every model states its licence, non-commercial ones are flagged,
   }
 });
 
+test('registry: every model states the bytes a first download fetches', () => {
+  for (const m of Object.values(MODELS)) assert.ok(Number.isInteger(m.downloadBytes) && m.downloadBytes > 1_000_000, `${m.id} downloadBytes`);
+});
+
 test('local embedder gives vectors of length 1', { skip: process.env.LOCAL_EMBED_TEST !== '1' }, async () => {
   const e = await createLocalEmbedder({ model: DEFAULT_MODEL, cacheDir: process.env.LOCAL_EMBED_CACHE ?? mkdtempSync(join(tmpdir(), 'embed-')) });
   const [v] = await e.embedPassages(['Rain floods the city']);
