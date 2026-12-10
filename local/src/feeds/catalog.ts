@@ -136,9 +136,9 @@ export function starterSets(file?: string): StarterSet[] {
       const feeds = pub.publication_rss_feed_uris.filter(usable);
       if (feeds.length === 0) continue;
       bump('country', country.toUpperCase());
-      // The loader takes a publication's first usable feed, so its language is that feed's.
-      const lang = (feeds[0]!.language_code ?? '').toLowerCase().split('-')[0];
-      if (lang) bump('language', lang);
+      // A language load takes the publication's first usable feed in that language, so count it once per language.
+      const langs = new Set(feeds.map((f) => (f.language_code ?? '').toLowerCase().split('-')[0]).filter(Boolean));
+      for (const lang of langs) bump('language', lang!);
     }
   }
   return [...counts.values()].sort((a, b) => b.publications - a.publications);

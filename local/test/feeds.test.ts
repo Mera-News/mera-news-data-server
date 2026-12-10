@@ -63,8 +63,10 @@ describe('feed discovery', () => {
   });
 
   it('gives a bare host the https scheme', async () => {
-    // Nothing listens on https here, so the request is made and fails: the scheme was added.
-    await assert.rejects(discoverFeed('127.0.0.1:1', { allowHosts: parseAllowHosts({ get: <T>() => '127.0.0.1:1' as T }), gapMs: 0 }), { code: 'feed_unreachable' });
+    // The fixture server speaks plain http: an https request never reaches its handler and fails.
+    routes.set('/', send(RSS, 'application/rss+xml'));
+    await assert.rejects(discoverFeed(new URL(base).host, { allowHosts: allowHosts(), gapMs: 0 }), { code: 'feed_unreachable' });
+    assert.equal(hits.length, 0);
   });
 
   it('refuses a scheme that is not http or https', async () => {
@@ -110,7 +112,14 @@ describe('the feed list', () => {
 
   it('lists starter sets by size, counting only usable feeds', () => {
     const sets = starterSets(LIST);
-    assert.deepEqual(sets.map((s) => s.selector).sort(), ['country:GBR', 'country:JPN', 'language:en', 'language:ja']);
-    assert.ok(sets.every((s) => s.publications === 1 && s.selector === `${s.kind}:${s.code}`));
+    assert.deepEqual(sets[0], { selector: 'language:en', kind: 'language', code: 'en', publications: 2 });
+    assert.deepEqual(sets.slice(1).map((s) => s.selector).sort(), ['country:GBR', 'country:JPN', 'language:ja']);
+    assert.ok(sets.slice(1).every((s) => s.publications === 1 && s.selector === `${s.kind}:${s.code}`));
+  });
+
+  it('counts a set as the publications its load takes', () => {
+    const store = new Store(join(dir, 'b.db'));
+    for (const set of starterSets(LIST)) assert.equal(loadFeedList(store, { only: [set.selector], file: LIST }).loaded, set.publications, set.selector);
+    store.close();
   });
 });
