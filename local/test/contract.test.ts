@@ -151,6 +151,27 @@ describe('the contract with the full server', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(limit.result.data)), { articlesForTopicsByIds: { dailyLimitReached: false, articles: [{ vector_sidecar_packed: null, clusters: [] }] } });
     const country = await run('GetArticlesForCountry');
     assert.equal(country.articlesForCountry.articles[0]._id, articleId);
+    for (const name of ['GetArticlesForPublisher', 'GetArticlesForPublisherNoOrder']) {
+      const found = (await run(name)).articlesForPublisher;
+      assert.equal(found.articles[0]._id, articleId, name);
+    }
+    assert.equal((await run('GetArticleById')).articleById._id, articleId);
+    // The generic variables name "Harbour", which is not the publisher's name: ask by id and by exact name too.
+    const d = documents.find((x) => x.name === 'PublicationProfile')!;
+    const ask = async (variables: Record<string, unknown>) => {
+      const { result } = await runQuery(schema, { store, embedder }, { query: d.text, variables });
+      assert.equal(result.errors, undefined);
+      return (result.data as any).publicationProfile;
+    };
+    assert.equal((await ask({ newsPublisherId: publisherId })).name, 'Harbour Gazette');
+    assert.equal(await ask({ name: 'Harbour Gazette', countryCode: 'FRA' }), null);
+    const profile = await ask({ name: 'Harbour Gazette', countryCode: 'GBR' });
+    assert.deepEqual(
+      { id: profile.newsPublisherId, name: profile.name, country: profile.countryCode, languages: profile.languages, sources: profile.sourceNames, score: profile.readingScore },
+      { id: publisherId, name: 'Harbour Gazette', country: 'GBR', languages: ['en'], sources: ['Harbour Gazette'], score: null },
+    );
+    const none = await runQuery(schema, { store, embedder }, { query: '{ publicationProfile(name: "Nobody") { name } articleById(id: "missing") { _id } }' });
+    assert.deepEqual(JSON.parse(JSON.stringify(none.result.data)), { publicationProfile: null, articleById: null });
     const search = await run('SearchNews');
     assert.equal(search.searchNews[0]._id, articleId);
     const status = await run('NewsServerStatus');

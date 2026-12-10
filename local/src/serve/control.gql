@@ -1,0 +1,85 @@
+extend schema {
+  mutation: Mutation
+}
+
+extend type Query {
+  feeds: [LocalFeed!]!
+  localStatus: LocalStatus!
+  starterSets: [StarterSet!]!
+}
+
+type Mutation {
+  addFeed(address: String!, name: String, countryCode: String, language: String): LocalFeed!
+  removeFeed(url: String!): Boolean!
+  loadFeeds(only: [String!]!, limit: Int): LoadFeedsResult!
+  ingestNow: IngestNowResult!
+}
+
+type LocalFeed {
+  id: ID!
+  url: String!
+  name: String!
+  publisherId: ID!
+  countryCode: String
+  languageCode: String
+  status: String!
+  reason: String
+  lastSuccessAt: String
+  lastFetchAt: String
+  articles: Int!
+}
+
+type LocalStatus {
+  articles: Int!
+  lastIngestAt: String
+  fetching: Boolean!
+  feeds: LocalFeedCounts!
+  ingest: LocalIngestProgress
+  model: LocalModelProgress!
+  problems: [LocalProblem!]!
+}
+
+type LocalFeedCounts {
+  total: Int!
+  ok: Int!
+  failed: Int!
+  notFetched: Int!
+}
+
+type LocalIngestProgress {
+  startedAt: String!
+  feedsTotal: Int!
+  feedsDone: Int!
+  articlesNew: Int!
+}
+
+type LocalModelProgress {
+  id: String!
+  state: String!
+  doneBytes: Float!
+  totalBytes: Float
+  message: String
+}
+
+type LocalProblem {
+  code: String!
+  message: String!
+}
+
+type StarterSet {
+  selector: String!
+  kind: String!
+  code: String!
+  publications: Int!
+}
+
+type LoadFeedsResult {
+  loaded: Int!
+  created: Int!
+  updated: Int!
+}
+
+type IngestNowResult {
+  queued: Boolean!
+  running: Boolean!
+}

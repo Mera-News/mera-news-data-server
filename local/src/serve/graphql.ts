@@ -14,10 +14,13 @@ import {
   type ExecutionResult,
   type GraphQLFieldResolver,
   type GraphQLSchema,
+  extendSchema,
 } from 'graphql';
 import type { Embedder } from '../embed/embedder.ts';
 import type { FeedRow, Store } from '../store/store.ts';
 import sdl from '../../schema.gql';
+import controlSdl from './control.gql';
+import { CONTROL_RESOLVERS, CONTROL_FIELDS, type Control } from './control.ts';
 import { MAX_QUERY_FIELDS, queryLimitsRule } from './query-limits.ts';
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_DEPTH, MAX_SEARCH_PAGE_LIMIT, personaWindowStart, searchArticles, topicArticles } from './retrieval.ts';
 
@@ -27,7 +30,21 @@ const MAX_NEWEST_PAGE = 50;
 
 export interface Context {
   store: Store;
-  embedder: Embedder;
+  /** A promise while the model is still loading; the search fields wait for it unless the store is empty. */
+  embedder: Embedder | Promise<Embedder>;
+  /** The control plane's seams; without it the control fields answer NOT_IN_LOCAL_MODE. */
+  control?: Control;
+}
+
+const PENDING = Symbol('pending');
+
+/** The embedder, or null while it is still loading and there is nothing stored to search. */
+async function readyEmbedder({ store, embedder }: Context): Promise<Embedder | null> {
+  if (!(embedder instanceof Promise)) return embedder;
+  // A settled promise wins this race: its reaction is queued first.
+  const now = await Promise.race([embedder, Promise.resolve(PENDING)]);
+  if (now !== PENDING) return now as Embedder;
+  return store.articleCount() === 0 ? null : embedder;
 }
 
 const notHere = (field: string) =>
@@ -156,6 +173,34 @@ function decodeSearchCursor(cursor: string): { asOf: string; offset: number } {
   throw new GraphQLError('after is not a valid cursor', { extensions: { code: 'BAD_USER_INPUT' } });
 }
 
+/**
+ * A newest-first page of articles over a filter on the feed row. `order` is accepted and both
+ * orders answer newest first: the store keeps no clusters to rank by.
+ */
+function newestPage(store: Store, filter: { sql: string; args: (string | number)[] }, first: number | null | undefined, after: string | null | undefined, order: string | null | undefined) {
+  const size = order === 'NEWEST' ? Math.min(page(first), MAX_NEWEST_PAGE) : page(first);
+  const where: string[] = filter.sql ? [filter.sql] : [];
+  const args = [...filter.args];
+  if (after) {
+    const [pubDate, id] = decodeCursor(after);
+    where.push('(a.pub_date < ? OR (a.pub_date = ? AND a.id < ?))');
+    args.push(pubDate, pubDate, id);
+  }
+  const rows = store.db
+    .prepare(
+      `SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY a.pub_date DESC, a.id DESC LIMIT ?`,
+    )
+    .all(...args, size + 1) as { id: string }[];
+  const articles = fullArticles(store, rows.slice(0, size).map((r) => r.id));
+  const last = articles.at(-1);
+  return {
+    articles: articles.map((a) => newsArticle(store, a)),
+    itemCursors: articles.map((a) => encodeCursor(a.pub_date, a.id)),
+    pageInfo: { endCursor: last ? encodeCursor(last.pub_date, last.id) : null, hasNextPage: rows.length > size, pageSize: articles.length },
+  };
+}
+
 const searchHit = (h: Awaited<ReturnType<typeof searchArticles>>['hits'][number]) => ({
   _id: h.id,
   country_code: h.countryCode,
@@ -169,12 +214,18 @@ const searchHit = (h: Awaited<ReturnType<typeof searchArticles>>['hits'][number]
 type Resolver = GraphQLFieldResolver<unknown, Context, any>;
 
 const RESOLVERS: Record<string, Resolver> = {
-  async searchNews(_p, { query, limit }, { store, embedder }) {
+  async searchNews(_p, { query, limit }, ctx) {
+    const { store } = ctx;
+    const embedder = await readyEmbedder(ctx);
+    if (!embedder) return [];
     const { hits } = await searchArticles(store, embedder, query, { limit: limit ?? DEFAULT_SEARCH_LIMIT });
     return hits.map(searchHit);
   },
 
-  async searchNewsPage(_p, { query, limit, after }, { store, embedder }) {
+  async searchNewsPage(_p, { query, limit, after }, ctx) {
+    const { store } = ctx;
+    const embedder = await readyEmbedder(ctx);
+    if (!embedder) return { hits: [], nextCursor: null };
     const { asOf, offset } = after ? decodeSearchCursor(after) : { asOf: new Date().toISOString(), offset: 0 };
     const size = Math.min(Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_PAGE_LIMIT), MAX_SEARCH_DEPTH - offset);
     if (size <= 0) return { hits: [], nextCursor: null };
@@ -191,41 +242,55 @@ const RESOLVERS: Record<string, Resolver> = {
     return { articles: fullArticles(store, articleIds).map((a) => withClusters(store, a)), dailyLimitReached: false, resetAt: null };
   },
 
-  // `order` is accepted and both orders answer newest first: the store keeps no clusters to rank by.
   articlesForCountry(_p, { countryCode, first, after, order }, { store }) {
-    const size = order === 'NEWEST' ? Math.min(page(first), MAX_NEWEST_PAGE) : page(first);
     const all = !countryCode || countryCode === 'GLOBAL';
-    const where: string[] = [];
-    const args: (string | number)[] = [];
-    if (!all) {
-      where.push('f.country_code = ?');
-      args.push(countryCode);
-    }
-    if (after) {
-      const [pubDate, id] = decodeCursor(after);
-      where.push('(a.pub_date < ? OR (a.pub_date = ? AND a.id < ?))');
-      args.push(pubDate, pubDate, id);
-    }
-    const rows = store.db
-      .prepare(
-        `SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-         ORDER BY a.pub_date DESC, a.id DESC LIMIT ?`,
-      )
-      .all(...args, size + 1) as { id: string }[];
-    const articles = fullArticles(store, rows.slice(0, size).map((r) => r.id));
-    const last = articles.at(-1);
+    return newestPage(store, all ? { sql: '', args: [] } : { sql: 'f.country_code = ?', args: [countryCode] }, first, after, order);
+  },
+
+  articlesForPublisher(_p, { newsPublisherId, first, after, order }, { store }) {
+    return newestPage(store, { sql: 'f.publisher_id = ?', args: [newsPublisherId] }, first, after, order);
+  },
+
+  articleById(_p, { id }, { store }) {
+    const [row] = fullArticles(store, [id]);
+    return row ? newsArticle(store, row) : null;
+  },
+
+  publicationProfile(_p, { newsPublisherId, name, countryCode }, { store }) {
+    type Pub = { id: string; name: string; country_code: string | null; website_url: string | null };
+    const pub = (
+      newsPublisherId
+        ? store.db.prepare('SELECT * FROM publishers WHERE id = ?').get(newsPublisherId)
+        : name
+          ? store.db.prepare(`SELECT * FROM publishers WHERE name = ? ${countryCode ? 'AND country_code = ?' : ''} ORDER BY id LIMIT 1`).get(...(countryCode ? [name, countryCode] : [name]))
+          : undefined
+    ) as Pub | undefined;
+    if (!pub) return null;
+    const feeds = store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ? ORDER BY publication_name, feed_url').all(pub.id) as unknown as FeedRow[];
     return {
-      articles: articles.map((a) => newsArticle(store, a)),
-      itemCursors: articles.map((a) => encodeCursor(a.pub_date, a.id)),
-      pageInfo: { endCursor: last ? encodeCursor(last.pub_date, last.id) : null, hasNextPage: rows.length > size, pageSize: articles.length },
+      newsPublisherId: pub.id,
+      name: pub.name,
+      displayName: pub.name,
+      countryCode: pub.country_code ?? '',
+      countryName: null,
+      homepageUrl: pub.website_url,
+      categories: [],
+      isOfficial: false,
+      languages: [...new Set(feeds.flatMap((f) => (f.feed_language_code ? [f.feed_language_code] : [])))],
+      publicationType: null,
+      readingScore: null,
+      sourceNames: feeds.map((f) => f.publication_name || new URL(f.feed_url).hostname),
+      subscriptionUri: null,
     };
   },
 
-  async articleIdsForPersona(_p, { query }, { store, embedder }) {
+  async articleIdsForPersona(_p, { query }, ctx) {
+    const { store } = ctx;
+    const embedder = await readyEmbedder(ctx);
     const since = personaWindowStart(store);
     const topicResults = [];
     for (const topic of query.topics as { text: string; limit?: number | null }[]) {
-      const hits = await topicArticles(store, embedder, topic.text, { limit: topic.limit ?? query.limitPerTopic, since });
+      const hits = embedder ? await topicArticles(store, embedder, topic.text, { limit: topic.limit ?? query.limitPerTopic, since }) : [];
       topicResults.push({
         topicText: topic.text,
         articleIds: hits.map((h) => h.id),
@@ -306,11 +371,11 @@ const RESOLVERS: Record<string, Resolver> = {
 
 /** The schema with every root field resolved: by the store, empty, or NOT_IN_LOCAL_MODE. */
 export function buildLocalSchema(): GraphQLSchema {
-  const schema = buildSchema(sdl);
+  const schema = extendSchema(buildSchema(sdl), parse(controlSdl));
   for (const root of [schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType()]) {
     if (!root) continue;
     for (const [name, field] of Object.entries(root.getFields())) {
-      const own = root === schema.getQueryType() ? RESOLVERS[name] : undefined;
+      const own = CONTROL_FIELDS.has(`${root.name}.${name}`) ? CONTROL_RESOLVERS[name] : root === schema.getQueryType() ? RESOLVERS[name] : undefined;
       if (own) {
         field.resolve = own;
         continue;
