@@ -85,13 +85,15 @@ export async function runServe(options: ServeOptions): Promise<void> {
   let again = false;
   const runOnce = async () => {
     const e = await Promise.race([embedder, stopped]);
-    if (!e) return;
+    if (!e || stopping) return;
     await options.ingest(e, (event) => {
       ingest = noteIngestEvent(ingest, event);
       onEvent({ ...event });
     });
   };
   const kick = () => {
+    // Once stopping, no new run starts: the stop awaits only the run already under way.
+    if (stopping) return;
     if (running) {
       again = true;
       return;

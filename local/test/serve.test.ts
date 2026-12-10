@@ -224,6 +224,29 @@ describe('serve', () => {
     }
   });
 
+  it('starts no ingest for a request that arrives while it is stopping', async () => {
+    let runs = 0;
+    const s = await serveOn('late.db', { ingest: async () => void runs++ });
+    // The model has loaded, so only the stop can keep a late run from starting.
+    await new Promise((r) => setImmediate(r));
+    const body = JSON.stringify({ query: 'mutation { ingestNow { queued } }' });
+    const req = request({ host: '127.0.0.1', port: s.port, method: 'POST', path: '/graphql', agent: false, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } });
+    const reply = new Promise<void>((resolve, reject) => {
+      req.on('response', (res) => res.resume().on('end', resolve));
+      req.on('error', reject);
+    });
+    req.write(body.slice(0, 5));
+    // Let the server read the start of the request before the stop begins.
+    await new Promise((r) => setTimeout(r, 30));
+    const stopping = s.stop();
+    // The rest arrives once the stop has begun; the server waits for it before closing.
+    setTimeout(() => req.end(body.slice(5)), 30);
+    await reply;
+    await stopping;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(runs, 0);
+  });
+
   it('refuses ingestNow with STORE_BUSY while another process holds the write lock', async () => {
     const s = await serveOn('busy.db');
     try {
