@@ -347,3 +347,41 @@ describe('nearest articles', () => {
     indexed.close();
   });
 });
+
+describe('removing a feed', () => {
+  const count = (store: Store, table: string) => (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  it('uses the vector index where the run demands one', () => {
+    if (process.env.REQUIRE_VECTOR_INDEX === '1') assert.equal(new Store(freshPath()).vectorIndex, true);
+  });
+
+  it('drops the feed, its articles, vectors, text rows and an orphaned publisher, and keeps fingerprints', () => {
+    const store = new Store(freshPath());
+    store.assertEmbeddingModel(MODEL);
+    const gone = store.upsertFeed(feedInput('https://harbour.example.test/rss')).id;
+    const kept = store.upsertFeed({ ...feedInput('https://other.example.test/rss'), publisher: { name: 'Other', countryCode: 'GBR', websiteUrl: null } }).id;
+    store.writeFeedFetch(gone, [item('https://harbour.example.test/a', { copyKeys: ['k1'] })], ok(), null);
+    store.writeFeedFetch(kept, [item('https://other.example.test/b', { vector: vec(0, 1, 0, 0) })], ok(), null);
+    assert.equal(store.removeFeed('https://harbour.example.test/rss'), true);
+    assert.equal(count(store, 'feeds'), 1);
+    assert.equal(count(store, 'publishers'), 1);
+    assert.equal(count(store, 'articles'), 1);
+    assert.equal(count(store, 'copy_keys'), 0);
+    assert.equal((store.db.prepare("SELECT COUNT(*) AS n FROM articles_fts WHERE articles_fts MATCH 'harbour'").get() as { n: number }).n, 0);
+    assert.equal(count(store, 'fingerprints'), 2);
+    if (store.vectorIndex) assert.equal(count(store, 'article_vec'), 1);
+    assert.equal(store.nearest(vec(1, 0, 0, 0), 5).length, 1);
+    assert.equal(store.scanNearest(vec(1, 0, 0, 0), 5).length, 1);
+    assert.equal(store.removeFeed('https://nope.example.test/rss'), false);
+    store.close();
+  });
+
+  it('keeps a publisher that still has a feed', () => {
+    const store = new Store(freshPath());
+    store.upsertFeed(feedInput('https://harbour.example.test/rss'));
+    store.upsertFeed(feedInput('https://harbour.example.test/sport.xml'));
+    store.removeFeed('https://harbour.example.test/rss');
+    assert.equal(count(store, 'publishers'), 1);
+    store.close();
+  });
+});

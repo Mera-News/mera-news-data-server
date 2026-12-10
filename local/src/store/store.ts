@@ -539,6 +539,25 @@ export class Store {
     return problems;
   }
 
+  /**
+   * Deletes a feed with its articles, their vectors and, when no feed is left on it, its publisher.
+   * Fingerprints stay: a re-added feed brings only new items.
+   * shortcut: a feed removed during an ingest counts as failed in that run, upgrade if the page shows run failures.
+   */
+  removeFeed(feedUrl: string): boolean {
+    return this.transaction(() => {
+      const feed = this.db.prepare('SELECT id, publisher_id FROM feeds WHERE feed_url = ?').get(feedUrl) as { id: string; publisher_id: string } | undefined;
+      if (!feed) return false;
+      if (this.vectorIndex && this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'article_vec'").get()) {
+        this.db.prepare('DELETE FROM article_vec WHERE rowid IN (SELECT rowid FROM articles WHERE feed_id = ?)').run(feed.id);
+      }
+      this.db.prepare('DELETE FROM articles WHERE feed_id = ?').run(feed.id);
+      this.db.prepare('DELETE FROM feeds WHERE id = ?').run(feed.id);
+      this.db.prepare('DELETE FROM publishers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM feeds WHERE publisher_id = ?)').run(feed.publisher_id, feed.publisher_id);
+      return true;
+    });
+  }
+
   /** Deletes articles published before the date. Their addresses stay known, so they never come back. */
   prune(olderThan: string): number {
     return this.transaction(() => {
