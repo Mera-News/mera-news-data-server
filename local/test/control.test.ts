@@ -135,6 +135,18 @@ describe('the control plane', () => {
 
   it('refuses an address it cannot use with a code', async () => {
     assert.equal(await code('mutation { addFeed(address: "ftp://example.test/rss") { id } }'), 'FEED_URL_INVALID');
+    assert.equal(await code('mutation($a: String!) { addFeed(address: $a, countryCode: "uk") { id } }', { a: base }), 'FEED_URL_INVALID');
+    assert.equal(await code('mutation { loadFeeds(only: []) { loaded } }'), 'FEEDS_CHOOSE');
+    assert.doesNotMatch((await post('mutation { loadFeeds(only: []) { loaded } }')).body.errors[0].message, /--only/);
+  });
+
+  it('keeps a given name when the same feed is added again without one', async () => {
+    const add = 'mutation($a: String!, $n: String) { addFeed(address: $a, name: $n) { name } }';
+    assert.equal((await ok(add, { a: base, n: 'My Harbour' })).addFeed.name, 'My Harbour');
+    assert.equal((await ok(add, { a: base })).addFeed.name, 'My Harbour');
+    const profile = await ok('{ publicationProfile(name: "My Harbour") { sourceNames } }');
+    assert.deepEqual(profile.publicationProfile.sourceNames, ['My Harbour']);
+    await ok('mutation($u: String!) { removeFeed(url: $u) }', { u: `${base}/feed.xml` });
   });
 
   it('refuses requests from a web page', async () => {

@@ -102,20 +102,26 @@ export const CONTROL_RESOLVERS: Record<string, Resolver> = {
   async addFeed(_p, { address, name, countryCode, language }, ctx) {
     const c = needControl('addFeed', ctx);
     try {
+      if (countryCode && !/^[A-Za-z]{3}$/.test(countryCode)) throw new CliError('feed_url_invalid', 'The country must be a three letter code such as GBR.');
       const found = await discoverFeed(address, { allowHosts: parseAllowHosts({ get: <T>() => c.allowHosts.join(',') as T }) });
       const given = typeof name === 'string' ? name.trim() : '';
-      const publicationName = given || found.title?.trim() || '';
       const host = new URL(found.feedUrl).hostname;
       const country = countryCode ? String(countryCode).toUpperCase() : null;
-      const lang = (typeof language === 'string' && language.trim()) || found.language || null;
+      const lang = (typeof language === 'string' && language.trim()) || null;
+      // A feed stored already keeps its publisher unless a name is given.
+      const stored = c.store.db.prepare('SELECT p.name, p.country_code FROM feeds f JOIN publishers p ON p.id = f.publisher_id WHERE f.feed_url = ?').get(found.feedUrl) as
+        | { name: string; country_code: string | null }
+        | undefined;
       const { id } = c.store.upsertFeed({
         feedUrl: found.feedUrl,
-        publicationName,
+        publicationName: given,
         publicationUrl: null,
         countryCode: country,
         feedLanguageCode: lang,
-        publisher: { name: publicationName || host, countryCode: country, websiteUrl: null },
+        publisher: !given && stored ? { name: stored.name, countryCode: stored.country_code, websiteUrl: null } : { name: given || host, countryCode: country, websiteUrl: null },
       });
+      // An empty name and language come from the feed itself; ones already given are kept.
+      c.store.fillFeedDetails(id, found);
       return feedList(c.store).find((f) => f.id === id);
     } catch (error) {
       return refused(error);
@@ -127,7 +133,7 @@ export const CONTROL_RESOLVERS: Record<string, Resolver> = {
   loadFeeds(_p, { only, limit }, ctx) {
     const c = needControl('loadFeeds', ctx);
     return guarded(() => {
-      if ((only as string[]).includes('all')) {
+      if ((only as string[]).length === 0 || (only as string[]).includes('all')) {
         throw new CliError('feeds_choose', 'Loading every feed takes a long time. Choose a country or a language to start from.');
       }
       const { loaded, created, updated } = loadFeedList(c.store, { only, file: c.feedFile, limit: limit ?? undefined });
