@@ -6,7 +6,7 @@ Mera News, the app, runs this code inside a private service that adds accounts, 
 
 ## Run your own
 
-**The one-computer setup** is for one person and 10 to 20 feeds, with no database server and no key. The one command from https://mera.news/self-host installs Mera News with this store inside, and you choose the feeds in its page. On macOS and Linux:
+**The one-computer setup** is for one person and 10 to 20 feeds, with no database server and no key. The one command from https://mera.news/self-host installs Mera News with this store inside (on an Intel Mac, without the store), and you choose the feeds in its page. On macOS and Linux:
 
 ```
 curl -fsSL https://mera.news/install.sh | sh

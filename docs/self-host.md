@@ -41,7 +41,8 @@ In Windows PowerShell:
 irm https://mera.news/install.ps1 | iex
 ```
 
-It installs Mera News with this store inside. The store uses the e5-small model (MIT), which it
+It installs Mera News with this store inside, except on an Intel Mac, where the store is not
+included. The store uses the e5-small model (MIT), which it
 downloads once, and you choose the feeds in Mera News's own page; nothing else needs setting up.
 The store lives in `%LOCALAPPDATA%\Mera News\store` on Windows and `~/.mera-news/store` on macOS
 and Linux. It answers while the model is still downloading. The rest of this section is the same
@@ -112,14 +113,14 @@ takes its name and language from the feed itself at the first fetch:
 mera-news-local feeds add https://example.com/rss.xml
 ```
 
-To stop reading a feed:
+```bash
+mera-news-local feeds load --file my-feeds.json --only all
+```
+
+To stop reading a feed, remove it by its address. Its articles are deleted with it:
 
 ```bash
 mera-news-local feeds remove https://example.com/rss.xml
-```
-
-```bash
-mera-news-local feeds load --file my-feeds.json --only all
 ```
 
 ### Fetch the articles
