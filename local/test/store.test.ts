@@ -9,7 +9,14 @@ import { MIGRATIONS } from '../src/store/schema.ts';
 import { Store, StoreError, decodeVector, newId, type ArticleInput } from '../src/store/store.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'mera-news-local-store-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => {
+  // Windows refuses to delete a database file a test left open; the temp folder is harmless.
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+  }
+});
 let n = 0;
 const freshPath = () => join(dir, `news-${++n}.db`);
 

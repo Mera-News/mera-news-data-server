@@ -13,7 +13,6 @@ import { runServe } from '../src/serve/run.ts';
 import { Store } from '../src/store/store.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'mera-news-local-serve-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
 const embedder = createFakeEmbedder(8);
 let store: Store;
 let server: RunningServer;
@@ -26,6 +25,7 @@ before(async () => {
 after(async () => {
   await server.close();
   store.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 interface Reply {

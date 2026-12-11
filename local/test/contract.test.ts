@@ -24,7 +24,6 @@ import { LOCAL_RESOLVERS, buildLocalSchema, runQuery } from '../src/serve/graphq
 import { Store } from '../src/store/store.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'mera-news-local-contract-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
 const schema = buildLocalSchema();
 const embedder = createFakeEmbedder(8);
 let store: Store;
@@ -66,7 +65,10 @@ before(async () => {
   articleId = written.inserted[0]!.id;
   publisherId = store.listFeeds()[0]!.publisher_id;
 });
-after(() => store.close());
+after(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 function typeOf(node: TypeNode): GraphQLInputType {
   if (node.kind === 'NonNullType') return new GraphQLNonNull(typeOf(node.type) as never);
