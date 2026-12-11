@@ -6,6 +6,22 @@ Mera News, the app, runs this code inside a private service that adds accounts, 
 
 ## Run your own
 
+**The one-computer setup** is for one person and 10 to 20 feeds, with no database server and no key. The one command from https://mera.news/self-host installs Mera News with this store inside, and you choose the feeds in its page. On macOS and Linux:
+
+```
+curl -fsSL https://mera.news/install.sh | sh
+```
+
+In Windows PowerShell:
+
+```
+irm https://mera.news/install.ps1 | iex
+```
+
+To run the store by hand instead, follow the one-computer setup in [docs/self-host.md](docs/self-host.md).
+
+**The server setup** is for more feeds or more people.
+
 [docs/self-host.md](docs/self-host.md) takes you from nothing to your own server, on a laptop or on a cloud machine: MongoDB Atlas, Redis, your choice of embeddings and translation, your own feeds, and the queries.
 
 What you need:

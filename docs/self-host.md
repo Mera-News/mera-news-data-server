@@ -20,12 +20,32 @@ the internet: the feeds themselves, and a one-time download of the model (about 
 ### What this setup does not do
 
 - It is for one person.
-- It runs on macOS and Linux. Windows is not checked.
+- It runs on macOS, Linux and Windows.
 - It does not translate. The model matches across languages, and your own AI can read the rest.
 - Copies of the same article are merged, but different articles about the same event are not
   grouped into one story.
 - Picks for a pod cover articles published in the last 48 hours.
 - Nothing expires until you prune it.
+
+### The one command
+
+The quickest way is the installer at https://mera.news/self-host. On macOS and Linux:
+
+```bash
+curl -fsSL https://mera.news/install.sh | sh
+```
+
+In Windows PowerShell:
+
+```bash
+irm https://mera.news/install.ps1 | iex
+```
+
+It installs Mera News with this store inside. The store uses the e5-small model (MIT), which it
+downloads once, and you choose the feeds in Mera News's own page; nothing else needs setting up.
+The store lives in `%LOCALAPPDATA%\Mera News\store` on Windows and `~/.mera-news/store` on macOS
+and Linux. It answers while the model is still downloading. The rest of this section is the same
+program run by hand.
 
 ### What you need
 
@@ -33,7 +53,7 @@ the internet: the feeds themselves, and a one-time download of the model (about 
 - git.
 - About 1.5 GB of free memory while articles are fetched, and about 300 MB of disk for the model.
 
-### Install
+### By hand
 
 ```bash
 git clone https://github.com/Mera-News/mera-news-data-server.git ~/mera-news-data-server
@@ -84,11 +104,18 @@ From the list, `feeds load` takes the first working feed of each publication, in
 order, up to 20. `--limit 10` takes fewer. `--only` can repeat. `--only all` loads the whole list
 and warns you first: this setup is not built for that many.
 
-To add one feed you know, or your own list in the format the server setup uses (step 10). A feed
-added by its address alone takes its name and language from the feed itself at the first fetch:
+To add one feed you know, or your own list in the format the server setup uses (step 10). Give
+`feeds add` a site or a feed address and it finds the feed. A feed added by its address alone
+takes its name and language from the feed itself at the first fetch:
 
 ```bash
 mera-news-local feeds add https://example.com/rss.xml
+```
+
+To stop reading a feed:
+
+```bash
+mera-news-local feeds remove https://example.com/rss.xml
 ```
 
 ```bash
