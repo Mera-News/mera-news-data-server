@@ -133,6 +133,8 @@ interface RssFeedItem {
   [key: string]: any;
 }
 
+
+const UNFILLED_TEMPLATE = /\$\{?[A-Za-z_]\w*\.[A-Za-z_]\w*/;
 @Injectable()
 export class LoadRSSFeedService {
   private readonly logger = new Logger(LoadRSSFeedService.name);
@@ -1163,7 +1165,7 @@ export class LoadRSSFeedService {
     if (itemsMissingFields > 0) {
       // A feed address can carry a credential in its query; log origin and path only.
       this.logger.warn(
-        `Skipped ${itemsMissingFields} item(s) from ${redactAddress(sourceUri)}: missing a title or link`,
+        `Skipped ${itemsMissingFields} item(s) from ${redactAddress(sourceUri)}: missing a title or link, or the title is an unfilled template`,
       );
     }
 
@@ -1586,7 +1588,8 @@ export class LoadRSSFeedService {
 
     const imageUrl = this.selectImageUrl(item);
 
-    if (!title || !articleUrl) {
+    // A publisher's CMS can leave its template unfilled ("Vidéo. $content.TitleNoTags").
+    if (!title || !articleUrl || UNFILLED_TEMPLATE.test(title)) {
       throw new Error('Missing required fields: title or article_url');
     }
 
