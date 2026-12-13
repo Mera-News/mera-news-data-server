@@ -16,6 +16,7 @@ export interface SearchIndexField {
   path: string;
   numDimensions?: number;
   similarity?: string;
+  quantization?: string;
 }
 
 export interface SearchIndexSpec {
@@ -41,6 +42,9 @@ export function retrievalIndexDefinition(dims: number): VectorIndexSpec {
           path: VECTOR_PATH,
           numDimensions: dims,
           similarity: 'cosine',
+          // int8 vectors take a quarter of the memory, so the graph stays in
+          // a small search node's RAM instead of paging from disk per query.
+          quantization: 'scalar',
         },
         // The 24 hour window rides inside the vector search, so the
         // candidate budget is spent on recent articles only.

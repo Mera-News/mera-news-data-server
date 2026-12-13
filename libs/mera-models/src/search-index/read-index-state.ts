@@ -18,8 +18,12 @@ export interface IndexReading {
 const RESOLUTION =
   'Change model or start over: set the model and EMBEDDING_DIMS back to what the database was built with, or drop the index and build it again at the new size with a new database.';
 
+// Quantization is how the index stores vectors, not what a query needs, so an
+// index built without it still serves this release.
 const sameField = (actual: Record<string, unknown>, want: SearchIndexField) =>
-  Object.entries(want).every(([key, value]) => actual[key] === value);
+  Object.entries(want).every(
+    ([key, value]) => key === 'quantization' || actual[key] === value,
+  );
 
 /**
  * Reads one index's state from a single `list` answer. `expected` is the

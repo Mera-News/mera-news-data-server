@@ -820,7 +820,7 @@ db['news-article'].createSearchIndex({
   type: 'vectorSearch',
   definition: {
     fields: [
-      { type: 'vector', path: 'embedding_article_data_retrieval', numDimensions: 768, similarity: 'cosine' },
+      { type: 'vector', path: 'embedding_article_data_retrieval', numDimensions: 768, similarity: 'cosine', quantization: 'scalar' },
       { type: 'filter', path: 'createdAt' },
     ],
   },

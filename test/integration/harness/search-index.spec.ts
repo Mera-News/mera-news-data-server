@@ -280,6 +280,14 @@ describe('search indexes at boot', () => {
       ['building', (a) => a.plant(planted('BUILDING', false))],
       ['failed', (a) => a.plant(planted('FAILED', false))],
       ['ready', (a) => a.plant(planted('READY', true))],
+      [
+        // Built before the release that quantizes: still serves.
+        'ready',
+        (a) => {
+          const { quantization: _, ...unquantized } = vectorField;
+          a.plant(planted('READY', true, [unquantized, filter]));
+        },
+      ],
       ['outdated', (a) => a.plant(planted('READY', true, [vectorField]))],
       [
         'dims_mismatch',
