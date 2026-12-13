@@ -96,10 +96,13 @@ import {
 } from './story-gates';
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
+// A populated topic answer lives an hour: links refresh once an hour (the `:20`
+// linker), so a shorter TTL buys at most one link cycle and costs a reread.
+const TOPIC_CACHE_TTL_MS = 60 * 60 * 1000;
 // TTL for a topic that resolved to NOTHING (gated to nothing on the warm path, or a
-// vector search with no hit on the cold path). Longer than CACHE_TTL_MS on purpose: a
+// vector search with no hit on the cold path). An hour, like TOPIC_CACHE_TTL_MS: a
 // topic with no match cannot acquire one faster than the ingest pipeline runs (hourly,
-// :00/:10/:20), so re-resolving it every 30 min buys no freshness and costs one Atlas
+// :00/:10/:20), so re-resolving it sooner buys no freshness and costs one Atlas
 // `$vectorSearch` per topic per cycle. Measured 2026-09-17: 1,150 of 2,475 `user-topic`
 // rows have no fresh `TopicArticleLink` at all — the linker writes none when a topic
 // matches nothing — so they are permanently cold and pay this on every cache expiry.
@@ -546,13 +549,16 @@ export class ArticlesForTopicsService {
         ? configuredTimeout
         : DEFAULT_JINA_QUERY_TIMEOUT_MS;
 
+    // 0 is a real threshold (log every resolution); only unset, blank or
+    // non-numeric falls back to the default.
+    const configuredSlowLog = String(
+      this.configService.get<string | number>('PERSONA_SLOW_LOG_MS') ?? '',
+    ).trim();
+    const slowLogMs = Number(configuredSlowLog);
     this.slowResolveLogMs =
-      Number(
-        this.configService.get<string | number>(
-          'PERSONA_SLOW_LOG_MS',
-          DEFAULT_SLOW_RESOLVE_LOG_MS,
-        ),
-      ) || DEFAULT_SLOW_RESOLVE_LOG_MS;
+      configuredSlowLog !== '' && Number.isFinite(slowLogMs) && slowLogMs >= 0
+        ? slowLogMs
+        : DEFAULT_SLOW_RESOLVE_LOG_MS;
 
     // Same `Number.isFinite(x) && x > 0` guard as the Jina timeout, for a
     // sharper reason: `mapConcurrent` spawns exactly `concurrency` workers, so a
@@ -1042,7 +1048,7 @@ export class ArticlesForTopicsService {
   ): Promise<number> {
     return places && (await places).pending
       ? PLACE_PENDING_CACHE_TTL_MS
-      : CACHE_TTL_MS;
+      : TOPIC_CACHE_TTL_MS;
   }
 
   async getArticleIdsForTopics(
@@ -1695,7 +1701,15 @@ export class ArticlesForTopicsService {
       confidenceByArticle.set(link.articleId.toString(), link.confidence ?? 0);
     }
 
-    const linkedArticleIds = topicLinks.map((l) => l.articleId);
+    // Ingest mints an article's `_id` at most a second before its `createdAt`,
+    // so an id older than the cutoff (less a minute of slack) is a stale
+    // article. Links outlive the window and about half are stale; dropping them
+    // here keeps the fetch from reading them off disk only to discard them.
+    const idCutoffMs = cutoffDate.getTime() - 60_000;
+    const linkedArticleIds = topicLinks
+      .map((l) => l.articleId)
+      .filter((id) => id.getTimestamp().getTime() >= idCutoffMs);
+    if (linkedArticleIds.length === 0) return null;
     const allLinkedArticles = (await this.newsArticleModel
       .find({
         _id: { $in: linkedArticleIds },
