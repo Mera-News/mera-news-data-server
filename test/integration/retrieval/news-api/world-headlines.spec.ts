@@ -479,7 +479,7 @@ describe('world headlines for a reader language', () => {
     );
   });
 
-  it('shows a reader-country copy first and moves its story up', async () => {
+  it('lets a reader-country copy win a near tie and never brings in another language', async () => {
     const [top, usImage, indEn, indHi, nl40, other, usLow] = [
       await article(),
       await article(),
@@ -498,24 +498,24 @@ describe('world headlines for a reader language', () => {
     ) => ({ ...card(id, lang, score, image), country });
     await seedHeadlineEdition(api.connection, 'GLOBAL', [
       entry(top, [at(top, 'en', 30, 'USA')]),
-      // An Indian English 60 without an image beats a US English 90 with one.
+      // An Indian English 88 beats a US English 90: a near tie.
       entry(usImage, [
         at(usImage, 'en', 90, 'USA'),
-        at(indEn, 'en', 60, 'IND', false),
+        at(indEn, 'en', 88, 'IND'),
       ]),
-      // An Indian Hindi 60 beats a US English copy.
-      entry(other, [at(other, 'en', 80, 'USA'), at(indHi, 'hi', 60, 'IND')]),
-      // A Dutch copy under 50 falls through to the usual steps.
+      // A US English 95 beats an Indian English 80.
+      entry(other, [at(other, 'en', 95, 'USA'), at(indHi, 'en', 80, 'IND')]),
+      // A Dutch 91 from a reader country loses to an English 60.
       entry(nl40, [
-        at(nl40, 'nl', 40, 'NLD'),
-        at(usLow, 'en', 30, 'USA', false),
+        at(nl40, 'nl', 91, 'NLD', false),
+        at(usLow, 'en', 60, 'USA'),
       ]),
     ]);
     const res = await read({ lang: 'en', countries: ['IND', 'nld'] });
-    expect(shown(res)).toEqual([indEn, indHi, top, nl40].map(idOf));
+    expect(shown(res)).toEqual([indEn, other, usLow, top].map(idOf));
     // Without countries: today's picks and order.
     expect(shown(await read({ lang: 'en' }))).toEqual(
-      [usImage, other, top, nl40].map(idOf),
+      [usImage, other, usLow, top].map(idOf),
     );
   });
 

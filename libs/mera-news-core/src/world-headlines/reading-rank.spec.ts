@@ -91,7 +91,7 @@ describe('canonicalLanguage', () => {
 });
 
 describe('readingRank for reader countries', () => {
-  const reader = { language: 'en', countries: new Set(['IND', 'NLD']) };
+  const reader = { language: 'en', countries: new Set(['IND', 'PRT']) };
   const at = (
     name: string,
     lang: string,
@@ -100,25 +100,18 @@ describe('readingRank for reader countries', () => {
     image = true,
   ): EditionCardLike => ({ ...card(name, lang, score, image), country });
 
-  it('puts a reader-country report in the reader language first, an image above none', () => {
-    expect(readingRank(at('a', 'en', 60, 'IND'), reader)).toBe(6260);
-    expect(readingRank(at('b', 'en', 90, 'IND', false), reader)).toBe(6090);
+  it('adds a few points to a reader-country report in the reader language, inside its tier', () => {
+    expect(readingRank(at('a', 'en', 60, 'IND'), reader)).toBe(4065);
+    expect(readingRank(at('b', 'en', 90, 'IND', false), reader)).toBe(95);
+    expect(readingRank(at('c', 'en', 49, 'IND'), reader)).toBe(3054);
   });
 
-  it('puts a reader-country report in a phone-translatable language second', () => {
-    expect(readingRank(at('c', 'hi', 60, 'IND'), reader)).toBe(5260);
-    expect(readingRank(at('d', 'nl', 50, 'NLD', false), reader)).toBe(5050);
-  });
-
-  it('gives no country step under 50, outside the countries, or in an untranslatable language', () => {
-    expect(readingRank(at('e', 'en', 49, 'IND'), reader)).toBe(3049);
+  it('gives nothing to another language, another country, or a wire report', () => {
+    expect(readingRank(at('d', 'pt', 91, 'PRT', false), reader)).toBe(91);
+    expect(readingRank(at('e', 'hi', 60, 'IND'), reader)).toBe(3060);
     expect(readingRank(at('f', 'en', 90, 'USA'), reader)).toBe(4090);
-    expect(readingRank(at('g', 'or', 90, 'IND'), reader)).toBe(2090);
-    expect(readingRank(at('h', 'en', 90, undefined), reader)).toBe(4090);
-  });
-
-  it('ranks country cards like any other without reader countries', () => {
-    expect(readingRank(at('i', 'en', 60, 'IND'), { language: 'en' })).toBe(
+    expect(readingRank(at('g', 'en', 90, undefined), reader)).toBe(4090);
+    expect(readingRank(at('h', 'en', 60, 'IND'), { language: 'en' })).toBe(
       4060,
     );
   });
@@ -189,24 +182,35 @@ describe('pickEditionCard', () => {
     expect(pickEditionCard(nb, 'no')).toEqual(id('nb60'));
   });
 
-  it('shows a reader-country copy over a better-scored one with an image', () => {
-    const countries = new Set(['IND', 'NLD']);
-    const usa = { ...card('usa90', 'en', 90), country: 'USA' };
-    const indEn = { ...card('indEn60', 'en', 60, false), country: 'IND' };
-    const indHi = { ...card('indHi60', 'hi', 60), country: 'IND' };
-    expect(
-      pickEditionCard(entry('usa90', [usa, indHi, indEn]), 'en', countries),
-    ).toEqual(id('indEn60'));
-    expect(
-      pickEditionCard(entry('usa90', [usa, indHi]), 'en', countries),
-    ).toEqual(id('indHi60'));
-    expect(pickEditionCard(entry('usa90', [usa, indHi]), 'en')).toEqual(
-      id('usa90'),
-    );
-    const nl40 = { ...card('nl40', 'nl', 40), country: 'NLD' };
-    expect(
-      pickEditionCard(entry('usa90', [usa, nl40]), 'en', countries),
-    ).toEqual(id('usa90'));
+  it('lets a reader-country copy win a near tie only, never in another language', () => {
+    const countries = new Set(['IND', 'PRT']);
+    const at = (
+      name: string,
+      lang: string,
+      score: number,
+      country: string,
+      image = true,
+    ) => ({ ...card(name, lang, score, image), country });
+    // A better English copy from elsewhere beats a reader-country one 12 points lower.
+    const lee = entry('abp87', [
+      at('abp87', 'en', 87, 'IND'),
+      at('wmtv99', 'en', 99, 'USA'),
+      at('sapo80', 'pt', 80, 'PRT'),
+    ]);
+    expect(pickEditionCard(lee, 'en', countries)).toEqual(id('wmtv99'));
+    // A reader-country copy wins when it is within a few points.
+    const close = entry('usa95', [
+      at('usa95', 'en', 95, 'USA'),
+      at('ind92', 'en', 92, 'IND'),
+    ]);
+    expect(pickEditionCard(close, 'en', countries)).toEqual(id('ind92'));
+    expect(pickEditionCard(close, 'en')).toEqual(id('usa95'));
+    // A reader-country copy in another language never beats a reader-language one.
+    const g20 = entry('pt91', [
+      at('pt91', 'pt', 91, 'PRT', false),
+      at('en70', 'en', 70, 'GBR'),
+    ]);
+    expect(pickEditionCard(g20, 'en', countries)).toEqual(id('en70'));
   });
 
   it('treats a card from an edition built before the image flag as imageless', () => {
@@ -263,19 +267,14 @@ describe('orderEditionForLanguage', () => {
     ]);
   });
 
-  it('moves reader-country stories up with the reader-language ones, in edition order', () => {
-    const countries = new Set(['IND']);
+  it('does not move a story up for a reader-country copy in another language', () => {
+    const countries = new Set(['PRT']);
     const edition = [
-      entry('usLow', [{ ...card('usLow', 'en', 30), country: 'USA' }]),
-      entry('ind', [
-        { ...card('us90', 'en', 90), country: 'USA' },
-        { ...card('indHi', 'hi', 70, false), country: 'IND' },
-      ]),
-      entry('en80', [{ ...card('en80', 'en', 80), country: 'GBR' }]),
+      entry('usLow', [{ ...card('usLow', 'en', 60), country: 'USA' }]),
+      entry('prt', [{ ...card('pt91', 'pt', 91, false), country: 'PRT' }]),
     ];
     const ordered = orderEditionForLanguage(edition, 'en', countries);
-    expect(ordered.map((e) => e.story)).toEqual(['ind', 'en80', 'usLow']);
-    expect(shown(ordered)).toEqual(['indHi', 'en80', 'usLow']);
+    expect(ordered.map((e) => e.story)).toEqual(['usLow', 'prt']);
   });
 
   it('copies entries and leaves the input as it was', () => {

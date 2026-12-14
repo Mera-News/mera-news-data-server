@@ -33,10 +33,12 @@ export function canonicalLanguage(tag: string | null | undefined): string {
 
 /** Ranks: each tier sits above every score (0 to 100) of the tier below. */
 const TIER = 1000;
-/** Inside a reader-country tier, a report with an image sits above every score without one. */
-const IMAGE_BONUS = 200;
-const COUNTRY_LANGUAGE_TIER = 6;
-const COUNTRY_TRANSLATABLE_TIER = 5;
+/**
+ * Points a report from one of the reader's countries, in the reader's language,
+ * gets inside its tier: it wins a near tie and never beats a report scored
+ * more than this above it.
+ */
+export const READER_COUNTRY_POINTS = 5;
 const READER_LANGUAGE_TIER = 4;
 const TRANSLATABLE_TIER = 3;
 const IMAGE_TIER = 2;
@@ -68,16 +70,15 @@ const isScored = (score: number | null | undefined): score is number =>
   typeof score === 'number' && Number.isFinite(score);
 
 /**
- * How strongly a report is preferred, in six tiers, then by reading score (an
+ * How strongly a report is preferred, in four tiers, then by reading score (an
  * unscored report counts 0):
- * 1. from one of the reader's countries, in the reader's language, scored
- *    READER_LANGUAGE_MIN_SCORE or more (an image first);
- * 2. from one of the reader's countries, in a language the phone translates on
- *    device, scored READER_LANGUAGE_MIN_SCORE or more (an image first);
- * 3. in the reader's language, scored READER_LANGUAGE_MIN_SCORE or more, with an image;
- * 4. in the reader's language or one the phone translates on device, with an image;
- * 5. any language, with an image;
- * 6. any report.
+ * 1. in the reader's language, scored READER_LANGUAGE_MIN_SCORE or more, with an image;
+ * 2. in the reader's language or one the phone translates on device, with an image;
+ * 3. any language, with an image;
+ * 4. any report.
+ * A report in the reader's language from one of the reader's countries gets
+ * READER_COUNTRY_POINTS inside its tier, so country settles near ties only and
+ * never brings in another language.
  * `reader.language` is a tag as `canonicalLanguage` gives it.
  */
 export function readingRank(
@@ -89,23 +90,18 @@ export function readingRank(
   const inLanguage = lang === reader.language;
   const readable = inLanguage || ON_DEVICE_TRANSLATABLE.has(lang);
   const qualifies = score >= READER_LANGUAGE_MIN_SCORE;
-  if (
-    qualifies &&
-    readable &&
-    card.country &&
-    reader.countries?.has(card.country)
-  ) {
-    const tier = inLanguage ? COUNTRY_LANGUAGE_TIER : COUNTRY_TRANSLATABLE_TIER;
-    return tier * TIER + (card.image ? IMAGE_BONUS : 0) + score;
-  }
-  if (!card.image) return score;
+  const local =
+    inLanguage && !!card.country && !!reader.countries?.has(card.country)
+      ? READER_COUNTRY_POINTS
+      : 0;
+  if (!card.image) return score + local;
   const tier =
     inLanguage && qualifies
       ? READER_LANGUAGE_TIER
       : readable
         ? TRANSLATABLE_TIER
         : IMAGE_TIER;
-  return tier * TIER + score;
+  return tier * TIER + score + local;
 }
 
 function pick(
@@ -150,8 +146,8 @@ export function pickEditionCard(
 
 /**
  * An edition ordered for a reader: every entry shows its picked card, and the
- * entries whose card is in the first three tiers (a reader-country report, or
- * a reader-language one) come first. Both groups keep the edition's order;
+ * entries whose card is a reader-language report scored
+ * READER_LANGUAGE_MIN_SCORE or more with an image come first. Both groups keep the edition's order;
  * nothing is sorted by score. Returns the input unchanged when there is no
  * language.
  */
