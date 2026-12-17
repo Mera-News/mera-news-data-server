@@ -84,7 +84,7 @@ export interface HeadlineRankingOptions {
   sourceMeta?: Map<string, HeadlineSourceMeta>;
   /**
    * Rank the GLOBAL scope by `breadthScore` instead of raw `inScopeCount`.
-   * Ignored for country scopes, which always keep the legacy comparator.
+   * Ignored for country scopes, which rank by distinct publishers.
    */
   breadthRanking?: boolean;
   /** Per-market contribution cap. Defaults to HEADLINE_GLOBAL_MARKET_CAP. */
@@ -187,9 +187,10 @@ function perMarket(
  *
  * Cluster ranking, GLOBAL scope with `breadthRanking`: breadthScore desc →
  * inScopeCount desc → clusterSize desc → newest in-scope createdAt desc →
- * clusterId asc. Every country scope, and GLOBAL without the flag, keeps the
- * legacy comparator (inScopeCount first) — local salience is the right signal
- * for a country edition, and breadth is only meaningful across markets.
+ * clusterId asc. GLOBAL without the flag keeps the legacy comparator
+ * (inScopeCount first). A country scope with `sourceMeta` ranks by distinct
+ * publishers first, then the legacy keys: one publisher's many feeds carrying a
+ * story are one voice. Breadth is only meaningful across markets.
  * Representative per cluster: hasImage desc → publishedAt desc (newest first,
  * pubDate clamped to createdAt) → _id desc.
  * Singleton tail: createdAt desc → _id desc, minus copies (same `story_key ?? _id`)
@@ -240,6 +241,7 @@ export function buildScopeEdition(
     newestCreatedAt: number;
     clusterId: string;
     breadthScore: number;
+    publisherCount: number;
   }
 
   const clusterEntries: ClusterEntry[] = [];
@@ -272,12 +274,16 @@ export function buildScopeEdition(
       newestCreatedAt,
       clusterId,
       breadthScore: breadth?.breadthScore ?? 0,
+      publisherCount: breadth?.publisherCount ?? 0,
     });
   }
 
   clusterEntries.sort(
     (a, b) =>
       (useBreadth ? descNum(a.breadthScore, b.breadthScore) : 0) ||
+      (scopeKey !== GLOBAL_SCOPE_KEY
+        ? descNum(a.publisherCount, b.publisherCount)
+        : 0) ||
       descNum(a.inScopeCount, b.inScopeCount) ||
       descNum(a.clusterSize, b.clusterSize) ||
       descNum(a.newestCreatedAt, b.newestCreatedAt) ||
@@ -363,7 +369,9 @@ function computeBreadth(
   sourceMeta: Map<string, HeadlineSourceMeta> | undefined,
   marketCap: number,
   soloMarketWeight: number,
-): { breadthScore: number; marketCount: number } | undefined {
+):
+  | { breadthScore: number; marketCount: number; publisherCount: number }
+  | undefined {
   if (!sourceMeta) return undefined;
 
   const publishersByMarket = new Map<string, Set<string>>();
@@ -381,11 +389,13 @@ function computeBreadth(
   }
 
   let breadthScore = 0;
+  let publisherCount = 0;
   for (const publishers of publishersByMarket.values()) {
     breadthScore += perMarket(publishers.size, marketCap, soloMarketWeight);
+    publisherCount += publishers.size;
   }
 
-  return { breadthScore, marketCount: publishersByMarket.size };
+  return { breadthScore, marketCount: publishersByMarket.size, publisherCount };
 }
 
 /**

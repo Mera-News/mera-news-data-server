@@ -712,6 +712,29 @@ describe('buildScopeEdition — breadth ranking (GLOBAL scope)', () => {
     // Indian reader keeps the big Indian story at the top of their own feed.
     expect(countryScope[0].clusterId).toBe('cl-one-market');
   });
+
+  it('ranks a country story by distinct publishers before article count', () => {
+    const { articles, links, clusters, sourceMeta } = scenario([
+      // One publisher, nine feeds: nine articles, one voice.
+      { clusterId: 'cl-one-voice', markets: { IND: 1 }, feedsPerPublisher: 9 },
+      // Three publishers, one article each.
+      { clusterId: 'cl-three-voices', markets: { IND: 3 } },
+    ]);
+
+    const countryScope = buildScopeEdition(
+      'IND',
+      articles,
+      links,
+      clusters,
+      100,
+      { sourceMeta },
+    );
+
+    expect(countryScope.map((e) => e.clusterId)).toEqual([
+      'cl-three-voices',
+      'cl-one-voice',
+    ]);
+  });
 });
 
 describe('buildScopeEdition cards', () => {
