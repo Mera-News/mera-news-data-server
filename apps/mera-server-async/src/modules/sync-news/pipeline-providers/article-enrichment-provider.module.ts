@@ -8,6 +8,10 @@ import {
   placeRowsLoader,
 } from '@mera/shared/enrichment/build-enrichment-provider';
 import {
+  LazyPlaceGazetteer,
+  PLACE_GAZETTEER,
+} from '@mera/shared/enrichment/place-gazetteer';
+import {
   Place,
   PlaceDocument,
   PlaceSchema,
@@ -23,7 +27,8 @@ import {
  * The openrouter adapter canonicalises places against the `places`
  * collection. The model is injected here but the collection is read LAZILY,
  * on the first enrichment batch, so booting the async app never reads it and
- * no other app ever does.
+ * no other app ever does. `PLACE_GAZETTEER` is the same lazy load for ingest,
+ * which reads a desk's place from an article address.
  */
 @Global()
 @Module({
@@ -41,7 +46,13 @@ import {
         }),
       inject: [ConfigService, getModelToken(Place.name)],
     },
+    {
+      provide: PLACE_GAZETTEER,
+      useFactory: (config: ConfigService, placeModel: Model<PlaceDocument>) =>
+        new LazyPlaceGazetteer(placeRowsLoader(placeModel, config)),
+      inject: [ConfigService, getModelToken(Place.name)],
+    },
   ],
-  exports: [ARTICLE_ENRICHMENT_PROVIDER],
+  exports: [ARTICLE_ENRICHMENT_PROVIDER, PLACE_GAZETTEER],
 })
 export class ArticleEnrichmentProviderModule {}

@@ -197,6 +197,9 @@ function cityTag(hit: PlaceRow): GeoTag {
  * worker's enrichment path ever needs `places`, and a bootstrap-time load
  * would make every app that imports the provider module pay for it.
  */
+/** DI token for the worker's shared `LazyPlaceGazetteer`. */
+export const PLACE_GAZETTEER = 'PLACE_GAZETTEER';
+
 export class LazyPlaceGazetteer {
   private pending: Promise<PlaceGazetteer> | null = null;
 

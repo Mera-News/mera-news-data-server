@@ -1,4 +1,4 @@
-import { Injectable, Logger, Inject } from '@nestjs/common';
+import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { InjectModel } from '@nestjs/mongoose';
@@ -31,6 +31,13 @@ import {
 import type { HttpLinksPolicyConfig } from '@mera/shared/url/url-security';
 import { buildArticleCopyKeys } from '@mera/shared/url/article-copy-keys';
 import { redactAddress } from '@mera/shared/url/strip-url-secrets';
+import { urlPlace } from '@mera/shared/url/url-place';
+import {
+  PLACE_GAZETTEER,
+  type LazyPlaceGazetteer,
+  type PlaceGazetteer,
+} from '@mera/shared/enrichment/place-gazetteer';
+import type { GeoTag } from '@mera/shared/enrichment/article-enrichment-provider.port';
 import {
   PublicationSource,
   PublicationSourceDocument,
@@ -133,7 +140,6 @@ interface RssFeedItem {
   [key: string]: any;
 }
 
-
 const UNFILLED_TEMPLATE = /\$\{?[A-Za-z_]\w*\.[A-Za-z_]\w*/;
 @Injectable()
 export class LoadRSSFeedService {
@@ -180,6 +186,10 @@ export class LoadRSSFeedService {
     private readonly translateQueue: Queue,
     private readonly configService: ConfigService,
     private readonly urlSecurityProbe: UrlSecurityProbeService,
+    // Absent where no `places` provider is bound: articles then get no URL place.
+    @Optional()
+    @Inject(PLACE_GAZETTEER)
+    private readonly placeGazetteer?: LazyPlaceGazetteer,
   ) {
     const d = DEFAULT_FEED_FAILURE_POLICY;
     const num = (key: string, fallback: number): number => {
@@ -1035,6 +1045,7 @@ export class LoadRSSFeedService {
         publicationSource._id.toString(),
         result.items,
         languageDetectionResult.detectedCode,
+        publicationSource.country_code,
       );
 
       // Insecure-link ladder. Runs on the FETCH's articles, not the inserted
@@ -1115,6 +1126,7 @@ export class LoadRSSFeedService {
     publicationSourceId: string,
     items: RssFeedItem[],
     languageCode: string | null,
+    countryCode?: string | null,
   ): Promise<{
     newArticles: number;
     duplicates: number;
@@ -1133,16 +1145,20 @@ export class LoadRSSFeedService {
     let itemsMissingFields = 0;
     const articleProcessingIds: string[] = [];
 
+    const gazetteer = await this.loadPlaceGazetteer();
+
     // Build article documents (validation only, no DB calls)
     const validDocs: Array<Record<string, any>> = [];
     for (const item of items) {
       try {
+        const link = item.link?.trim();
         const doc = this.buildArticleDocument(
           sourceUri,
           publicationSourceId,
           item,
           languageCode,
           fetchResult._id,
+          gazetteer && link ? urlPlace(link, countryCode, gazetteer) : null,
         );
         validDocs.push(doc);
       } catch (error) {
@@ -1557,6 +1573,24 @@ export class LoadRSSFeedService {
   }
 
   /**
+   * The place gazetteer, or null when none is bound or `places` cannot be
+   * read (a server never seeded with places): a feed job never fails for it.
+   */
+  private async loadPlaceGazetteer(): Promise<PlaceGazetteer | null> {
+    if (!this.placeGazetteer) return null;
+    try {
+      return await this.placeGazetteer.get();
+    } catch (error) {
+      this.logger.warn(
+        `Place gazetteer unavailable, articles get no address place: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
+  }
+
+  /**
    * Build a plain article document object from an RSS item (no DB call).
    * Validates fields and throws on invalid items.
    */
@@ -1566,6 +1600,7 @@ export class LoadRSSFeedService {
     item: RssFeedItem,
     languageCode: string | null,
     fetchPublicationId?: Types.ObjectId,
+    place: GeoTag | null = null,
   ): Record<string, any> {
     const title = sanitizeText(item.title);
     const rawDescription =
@@ -1610,6 +1645,7 @@ export class LoadRSSFeedService {
       processingStatus: ArticleProcessingStatus.PENDING,
       fetchPublicationId,
       processingStartedAt: new Date(),
+      ...(place ? { geo_tags: [place] } : {}),
     };
   }
 }

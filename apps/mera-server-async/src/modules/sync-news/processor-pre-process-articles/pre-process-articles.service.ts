@@ -41,6 +41,7 @@ import {
   type ArticleEnrichmentProvider,
   type EnrichmentInput,
   type ArticleEnrichment,
+  type GeoTag,
   buildProviderResiliencePolicy,
   DEFAULT_PROVIDER_RESILIENCE,
   JobLogger,
@@ -158,9 +159,18 @@ export class PreProcessArticlesService {
 
     const articles = await this.articleModel
       .find({ _id: { $in: objectIds } })
-      .select('title_en_internal_only description_en_internal_only tags_status')
+      .select(
+        'title_en_internal_only description_en_internal_only tags_status geo_tags',
+      )
       .lean();
     const byId = new Map(articles.map((a) => [a._id.toString(), a]));
+    // Places ingest read from the address survive the model's write.
+    const urlTagsById = new Map(
+      articles.map((a) => [
+        a._id.toString(),
+        (a.geo_tags ?? []).filter((t) => t.source === 'url'),
+      ]),
+    );
 
     const inputs: EnrichmentInput[] = [];
     let missing = 0;
@@ -187,7 +197,7 @@ export class PreProcessArticlesService {
 
     const outcomes = await Promise.all(
       this.chunk(inputs, this.attentionCap).map((batch) =>
-        this.runBatch(batch),
+        this.runBatch(batch, urlTagsById),
       ),
     );
 
@@ -227,7 +237,10 @@ export class PreProcessArticlesService {
    * One sub-batch end to end: claim inside the bulkhead slot, enrich, write.
    * Never throws; every failure is folded into the outcome.
    */
-  private async runBatch(batch: EnrichmentInput[]): Promise<BatchOutcome> {
+  private async runBatch(
+    batch: EnrichmentInput[],
+    urlTagsById: Map<string, GeoTag[]>,
+  ): Promise<BatchOutcome> {
     const out: BatchOutcome = { tagged: 0, degraded: 0, failed: 0, skipped: 0 };
     // Claimed once, even if the policy retries the call (Gemini path).
     // A holder, not a `let`: the closure assigns it, and TS would otherwise
@@ -283,7 +296,7 @@ export class PreProcessArticlesService {
         out.degraded++;
       }
       out.tagged++;
-      ops.push(this.successOp(item.id, res));
+      ops.push(this.successOp(item.id, res, urlTagsById.get(item.id)));
     });
     if (result.usage) out.degraded += result.usage.degraded;
     await this.write(ops, out);
@@ -411,12 +424,13 @@ export class PreProcessArticlesService {
   private successOp(
     articleId: string,
     out: ArticleEnrichment,
+    urlTags?: GeoTag[],
   ): AnyBulkWriteOperation<NewsArticleDocument> {
     return {
       updateOne: {
         filter: { _id: new Types.ObjectId(articleId) },
         // Shared with the backfill so both write the same fields.
-        update: buildEnrichmentUpdate(out),
+        update: buildEnrichmentUpdate(out, urlTags),
       },
     };
   }

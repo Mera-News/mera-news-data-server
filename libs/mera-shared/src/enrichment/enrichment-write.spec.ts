@@ -1,6 +1,25 @@
 import { buildEnrichmentUpdate } from './enrichment-write';
 
 describe('buildEnrichmentUpdate', () => {
+  it('keeps address places ahead of the model tags, without a repeat', () => {
+    const url = { countryCode: 'IN', city: 'rajkot', source: 'url' as const };
+    const { $set } = buildEnrichmentUpdate(
+      {
+        geo_tags: [
+          { countryCode: 'IN', city: 'rajkot' },
+          { countryCode: 'IN', region: 'gujarat' },
+        ],
+        entities: [],
+        event_type: 'other',
+      },
+      [url],
+    );
+    expect($set.geo_tags).toEqual([
+      url,
+      { countryCode: 'IN', region: 'gujarat' },
+    ]);
+  });
+
   it('is exactly the pre-v2 update for a Gemini-shaped result', () => {
     expect(
       buildEnrichmentUpdate({

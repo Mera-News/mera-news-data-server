@@ -371,6 +371,8 @@ export class NewsArticle {
         // pre-process bulkWrite is strict, so an undeclared subfield is
         // stripped silently with no error.
         geonameId: { type: Number, required: false },
+        // 'url' when ingest read the place from the article's address.
+        source: { type: String, required: false },
       },
     ],
     required: false,
@@ -380,6 +382,7 @@ export class NewsArticle {
     region?: string;
     countryCode: string;
     geonameId?: number;
+    source?: 'url';
   }[];
 
   @Field(() => [String], { nullable: true })
