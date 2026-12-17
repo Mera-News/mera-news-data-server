@@ -92,16 +92,17 @@ export class UserTopic {
   @Prop({ required: false })
   place_terms_version?: number;
 
-  // A followed story's gates (`story-gates.ts` in news-core): each a kind, a
-  // text derived by an LLM from `news_topic_text` ALONE, and that text's query
-  // vector. An article must pass every gate. `[]` means no gate. Same
-  // lifecycle as `must_match`. `story_gates_version` is `STORY_GATES_VERSION`.
-  @Prop({
-    type: [{ kind: String, text: String, vector: [Number], _id: false }],
-    required: false,
-    default: undefined,
-  })
-  story_gates?: { kind: string; text: string; vector: number[] }[];
+  // A followed story's place (`story-gates.ts` in news-core): `{level, name,
+  // code, names}`, resolved by an LLM from `news_topic_text` ALONE; null when
+  // the story has none. Same lifecycle as `must_match`, versioned by
+  // `story_gates_version` (`STORY_GATES_VERSION`).
+  @Prop({ type: Object, required: false, default: undefined })
+  story_place?: {
+    level: string;
+    name: string;
+    code: string;
+    names: string[];
+  } | null;
 
   @Prop({ required: false })
   story_gates_version?: number;

@@ -55,9 +55,11 @@ import {
   PLACE_TERMS_PROMPT_VERSION,
   STORY_NAMES_GENERATOR,
   STORY_NAMES_PROMPT_VERSION,
-  type StoryGatesOutcome,
+  type StoryCheckItem,
   type StoryNamesGenerator,
   type StoryNamesOutcome,
+  type StoryPlace,
+  type StoryPlaceOutcome,
 } from '@mera/shared/story-names/story-names.port';
 import { EMBEDDING_PROVIDER } from '../embedding-provider/embedding-provider.port';
 import type { EmbeddingProvider } from '../embedding-provider/embedding-provider.port';
@@ -90,9 +92,9 @@ import { NewsArticleService } from '../news-article/news-article.service';
 import { HEAVY_ARTICLE_FIELDS_EXCLUSION } from '../constants';
 import {
   STORY_GATES_VERSION,
-  isStoryGateKind,
-  passesStoryGates,
-  type StoryGate,
+  cleanStoryPlace,
+  normalizeStoryText,
+  placeStandings,
 } from './story-gates';
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -239,8 +241,11 @@ type EngineTopicInput = TopicPaginationInput & { strictMatch?: boolean };
  */
 type StoryNames = { names: string[]; generated: boolean } | 'failed';
 
-/** A strict topic's gates for this request; same meanings as `StoryNames`. */
-type StoryGates = { gates: StoryGate[]; generated: boolean } | 'failed';
+/**
+ * A strict topic's place for this request; same meanings as `StoryNames`.
+ * `place: null` means no place gate (none resolved, or no generator).
+ */
+type StoryGates = { place: StoryPlace | null; generated: boolean } | 'failed';
 
 /**
  * A loose topic's place anchor for this request: an article must name one of
@@ -284,7 +289,7 @@ type StoredTopicRow = {
   place_terms?: string[];
   place_regions?: string[];
   place_terms_version?: number;
-  story_gates?: { kind: string; text: string; vector: number[] }[];
+  story_place?: unknown;
   story_gates_version?: number;
 };
 
@@ -319,6 +324,30 @@ const COUNTRY_LEVEL_REGIONS = new Set([
 
 /** The inline generation budget on the request path. */
 const STORY_NAMES_TIMEOUT_MS = 3000;
+
+/** Articles per followed-story check call. */
+const STORY_CHECK_BATCH = 20;
+/** How long a request waits for unchecked articles; slower checks admit them. */
+const STORY_CHECK_WAIT_MS = 4000;
+/** A check call keeps running past the wait, so its verdicts are cached for the next request. */
+const STORY_CHECK_CALL_TIMEOUT_MS = 30_000;
+/** Articles expire at 48h, so a verdict is never needed longer. */
+const STORY_CHECK_CACHE_TTL_MS = 48 * 60 * 60 * 1000;
+
+/** A cached check verdict: `a` about the subject, `p` happens in the place. */
+type StoryVerdict = { a: boolean; p: boolean };
+
+/** The fields the followed-story gates read off an article row. */
+type StoryGateRow = {
+  _id: Types.ObjectId;
+  publicationSourceId?: Types.ObjectId;
+  geo_tags?: { city?: string; region?: string; countryCode: string }[];
+  title_en?: string | null;
+  title_en_internal_only?: string | null;
+  description_en?: string | null;
+  description_en_internal_only?: string | null;
+  title?: string | null;
+};
 
 /**
  * A topic's classification after phase 1. `cold` topics start with empty
@@ -884,90 +913,45 @@ export class ArticlesForTopicsService {
   }
 
   /**
-   * A strict topic's gates: the row's at the current version, else generated
-   * inline (same timeout and outcomes as story names), grounded in the topic
-   * text, limited to registered kinds and embedded. Never rejects.
+   * A strict topic's place: the row's at the current version, else generated
+   * inline (same timeout and outcomes as story names). Never rejects.
    */
   private async resolveStoryGates(
     topicText: string,
     row: StoredTopicRow | null,
   ): Promise<StoryGates> {
-    if (
-      row &&
-      Array.isArray(row.story_gates) &&
-      (row.story_gates_version ?? 0) >= STORY_GATES_VERSION
-    ) {
-      return {
-        gates: row.story_gates.filter(
-          (g): g is StoryGate =>
-            isStoryGateKind(g.kind) && (g.vector?.length ?? 0) > 0,
-        ),
-        generated: false,
-      };
+    if (row && (row.story_gates_version ?? 0) >= STORY_GATES_VERSION) {
+      return { place: cleanStoryPlace(row.story_place), generated: false };
     }
-    if (topicText.startsWith('cat:')) return { gates: [], generated: false };
+    if (topicText.startsWith('cat:')) return { place: null, generated: false };
 
-    let outcome: StoryGatesOutcome;
+    let outcome: StoryPlaceOutcome;
     try {
-      outcome = await this.storyNames.generateStoryGates(
+      outcome = await this.storyNames.generateStoryPlace(
         topicText,
         AbortSignal.timeout(STORY_NAMES_TIMEOUT_MS),
       );
     } catch {
       outcome = { status: 'failed', reason: 'threw' };
     }
-    // No generator: served without gates, as with story names.
+    // No generator: no place gate, as with story names.
     if (outcome.status === 'unconfigured') {
-      return { gates: [], generated: false };
+      return { place: null, generated: false };
     }
     if (outcome.status === 'failed') {
       this.logger.warn(
-        `story-gates: generation failed (${outcome.reason}); ` +
+        `story-place: generation failed (${outcome.reason}); ` +
           'the strict topic answers [] this request',
       );
       return 'failed';
     }
-
-    const wanted = outcome.gates.filter(
-      (g) =>
-        isStoryGateKind(g.kind) &&
-        groundNamesInText([g.text], topicText).length > 0,
-    );
-    if (wanted.length < outcome.gates.length) {
-      this.logger.log(
-        `story-gates: dropped ${outcome.gates.length - wanted.length} ` +
-          'unregistered or ungrounded gates',
-      );
-    }
-    if (wanted.length === 0) return { gates: [], generated: true };
-
-    let vectors: number[][];
-    try {
-      vectors = await this.embeddingProvider.embed(
-        wanted.map((g) => g.text),
-        AbortSignal.timeout(this.jinaQueryTimeoutMs),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `story-gates: embedding failed (${(err as Error).message}); ` +
-          'the strict topic answers [] this request',
-      );
-      return 'failed';
-    }
-    return {
-      gates: wanted.map((g, i) => ({
-        kind: g.kind as StoryGate['kind'],
-        text: g.text,
-        vector: vectors[i],
-      })),
-      generated: true,
-    };
+    return { place: cleanStoryPlace(outcome.place), generated: true };
   }
 
-  /** Store generated gates. Same conditions as `persistStoryNames`. */
+  /** Store a generated place. Same conditions as `persistStoryNames`. */
   private async persistStoryGates(
     topicText: string,
-    gates: StoryGate[],
+    place: StoryPlace | null,
   ): Promise<void> {
     try {
       await this.userTopicModel
@@ -979,47 +963,64 @@ export class ArticlesForTopicsService {
           },
           {
             $set: {
-              story_gates: gates,
+              story_place: place,
               story_gates_version: STORY_GATES_VERSION,
             },
+            $unset: { story_gates: 1 },
           },
+          { strict: false },
         )
         .exec();
     } catch (err) {
       this.logger.warn(
-        `story-gates: could not store gates (${(err as Error).message})`,
+        `story-place: could not store place (${(err as Error).message})`,
       );
     }
   }
 
   /**
-   * Keeps the articles whose retrieval vector passes every gate. The vectors
-   * are read here, by id, only for a topic that has gates; an article without
-   * one fails closed.
+   * Keeps the articles of a followed story: each must happen in its place
+   * (`placeStanding`) and be about its subject (the article check). The check
+   * runs once per topic text and article, cached and shared by every
+   * follower. A failed or slow check admits an article on subject, but never
+   * puts one in a place it does not name: a city or region article with no
+   * event-place tag that does not name the place needs the check's place
+   * answer.
    */
   private async applyStoryGates<T>(
     seam: 'warm' | 'cold',
+    topicText: string,
     items: T[],
-    idOf: (item: T) => Types.ObjectId,
-    gates: StoryGate[],
+    place: StoryPlace | null,
   ): Promise<T[]> {
-    if (gates.length === 0 || items.length === 0) return items;
-    const rows = (await this.newsArticleModel
-      .find(
-        { _id: { $in: items.map(idOf) } },
-        { _id: 1, embedding_article_data_retrieval: 1 },
-      )
-      .lean()
-      .exec()) as unknown as Array<{
-      _id: Types.ObjectId;
-      embedding_article_data_retrieval?: number[];
-    }>;
-    const vectors = new Map(
-      rows.map((r) => [r._id.toString(), r.embedding_article_data_retrieval]),
-    );
-    const kept = items.filter((i) =>
-      passesStoryGates(gates, vectors.get(idOf(i).toString())),
-    );
+    if (items.length === 0) return items;
+    const rows = items as unknown as StoryGateRow[];
+
+    let standings = rows.map(() => 'in' as 'in' | 'out' | 'ask');
+    if (place && place.level !== 'anywhere') {
+      const countries =
+        place.level === 'country'
+          ? await this.publisherCountries(rows)
+          : new Map<string, string>();
+      standings = placeStandings(
+        place,
+        rows.map((r) => ({
+          geoTags: r.geo_tags ?? [],
+          text: articleMatchText(r),
+          publisherCountry:
+            countries.get(r.publicationSourceId?.toString() ?? '') ?? null,
+        })),
+      );
+    }
+
+    const candidates = rows.filter((_, i) => standings[i] !== 'out');
+    const verdicts = await this.storyVerdicts(topicText, place, candidates);
+    const kept = items.filter((_, i) => {
+      if (standings[i] === 'out') return false;
+      const v = verdicts.get(rows[i]._id.toString());
+      if (standings[i] === 'ask' && v?.p !== true) return false;
+      return v?.a !== false;
+    });
     if (kept.length < items.length) {
       this.logger.log(
         `story-gates (${seam}): kept=${kept.length} ` +
@@ -1027,6 +1028,114 @@ export class ArticlesForTopicsService {
       );
     }
     return kept;
+  }
+
+  /** Publication source id to its alpha-3 country, for the given rows. */
+  private async publisherCountries(
+    rows: StoryGateRow[],
+  ): Promise<Map<string, string>> {
+    const ids = [
+      ...new Set(
+        rows
+          .filter((r) => !r.geo_tags?.length && r.publicationSourceId)
+          .map((r) => r.publicationSourceId!.toString()),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+    const sources = (await this.publicationSourceModel
+      .find({ _id: { $in: ids } }, { _id: 1, country_code: 1 })
+      .lean()
+      .exec()) as unknown as { _id: Types.ObjectId; country_code?: string }[];
+    return new Map(
+      sources
+        .filter((s) => s.country_code)
+        .map((s) => [s._id.toString(), s.country_code!.toUpperCase()]),
+    );
+  }
+
+  /**
+   * Check verdicts by article id: cached ones, plus whatever fresh calls
+   * answer within `STORY_CHECK_WAIT_MS`. Calls still running afterwards
+   * finish in the background and cache their verdicts for the next request.
+   * An article with no verdict is unknown.
+   */
+  private async storyVerdicts(
+    topicText: string,
+    place: StoryPlace | null,
+    rows: StoryGateRow[],
+  ): Promise<Map<string, StoryVerdict>> {
+    const verdicts = new Map<string, StoryVerdict>();
+    if (rows.length === 0) return verdicts;
+    const textKey = createHash('sha256')
+      .update(normalizeStoryText(topicText))
+      .digest('hex');
+    const keyOf = (id: string) =>
+      `aft:chk:g${STORY_GATES_VERSION}:${textKey}:${id}`;
+
+    const ids = rows.map((r) => r._id.toString());
+    const cached = await Promise.all(
+      ids.map((id) =>
+        this.cacheManager.get<StoryVerdict>(keyOf(id)).catch(() => undefined),
+      ),
+    );
+    const unchecked: StoryCheckItem[] = [];
+    rows.forEach((r, i) => {
+      const hit = cached[i];
+      if (hit) {
+        verdicts.set(ids[i], hit);
+        return;
+      }
+      const text = articleMatchText(r);
+      unchecked.push({
+        id: ids[i],
+        title: text.titleEn ?? text.titleOriginal ?? '',
+        description: text.descriptionEn ?? '',
+      });
+    });
+    if (unchecked.length === 0) return verdicts;
+
+    const fresh = new Map<string, StoryVerdict>();
+    const signal = AbortSignal.timeout(STORY_CHECK_CALL_TIMEOUT_MS);
+    const calls: Promise<void>[] = [];
+    for (let i = 0; i < unchecked.length; i += STORY_CHECK_BATCH) {
+      const batch = unchecked.slice(i, i + STORY_CHECK_BATCH);
+      calls.push(
+        this.storyNames
+          .checkStoryArticles(topicText, place, batch, signal)
+          .then(async (outcome) => {
+            if (outcome.status !== 'ok') {
+              if (outcome.status === 'failed') {
+                this.logger.warn(
+                  `story-check: failed (${outcome.reason}); ` +
+                    `${batch.length} articles admitted on subject`,
+                );
+              }
+              return;
+            }
+            const wanted = new Set(batch.map((b) => b.id));
+            for (const v of outcome.verdicts) {
+              if (!wanted.has(v.id)) continue;
+              const verdict = { a: v.about === true, p: v.inPlace === true };
+              fresh.set(v.id, verdict);
+              await this.cacheManager
+                .set(keyOf(v.id), verdict, STORY_CHECK_CACHE_TTL_MS)
+                .catch(() => undefined);
+            }
+          })
+          .catch(() => undefined),
+      );
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(calls),
+      new Promise<void>((done) => {
+        timer = setTimeout(done, STORY_CHECK_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    // A snapshot: verdicts landing after the wait serve the next request.
+    for (const [id, v] of fresh) verdicts.set(id, v);
+    return verdicts;
   }
 
   /**
@@ -1211,7 +1320,7 @@ export class ArticlesForTopicsService {
               await this.persistStoryNames(c.input.topicText, names.names);
             }
             if (gates?.generated) {
-              await this.persistStoryGates(c.input.topicText, gates.gates);
+              await this.persistStoryGates(c.input.topicText, gates.place);
             }
             c.entries = embedding
               ? await this.runColdVectorSearch(
@@ -1221,7 +1330,7 @@ export class ArticlesForTopicsService {
                   c.strict,
                   names?.names ?? [],
                   c.places,
-                  gates?.gates ?? [],
+                  gates ? gates.place : undefined,
                 )
               : [];
           }
@@ -1620,7 +1729,7 @@ export class ArticlesForTopicsService {
         is_canonical: { $ne: true },
       })
       .select(
-        '_id must_match must_match_version place_terms place_regions place_terms_version story_gates story_gates_version',
+        '_id must_match must_match_version place_terms place_regions place_terms_version story_place story_gates_version',
       )
       .lean()
       .exec()) as StoredTopicRow | null;
@@ -1746,13 +1855,13 @@ export class ArticlesForTopicsService {
       const resolved = await gates;
       if (resolved === 'failed') return [];
       if (resolved.generated) {
-        await this.persistStoryGates(topicText, resolved.gates);
+        await this.persistStoryGates(topicText, resolved.place);
       }
       linkedArticles = await this.applyStoryGates(
         'warm',
+        topicText,
         linkedArticles,
-        (a) => a._id,
-        resolved.gates,
+        resolved.place,
       );
     }
     linkedArticles = await this.applyPlaceAnchor(
@@ -1985,7 +2094,8 @@ export class ArticlesForTopicsService {
     strict: boolean,
     names: string[],
     places: Promise<PlaceAnchor> | null = null,
-    gates: StoryGate[] = [],
+    // Undefined for a loose topic: no followed-story gates at all.
+    place?: StoryPlace | null,
   ): Promise<CachedArticleEntry[]> {
     const cutoffDate = cutoffFor(strict);
 
@@ -2028,21 +2138,19 @@ export class ArticlesForTopicsService {
     // must-match); every other topic is unfiltered.
     const coldMatchText = (r: Record<string, unknown>) =>
       articleMatchText(r as Parameters<typeof articleMatchText>[0]);
+    const named = this.applyStoryNames(
+      'cold',
+      topicText,
+      rawResultsAll,
+      coldMatchText,
+      names,
+    );
     const rawResults = await this.applyPlaceAnchor(
       'cold',
       topicText,
-      await this.applyStoryGates(
-        'cold',
-        this.applyStoryNames(
-          'cold',
-          topicText,
-          rawResultsAll,
-          coldMatchText,
-          names,
-        ),
-        (r) => r._id as Types.ObjectId,
-        gates,
-      ),
+      place === undefined
+        ? named
+        : await this.applyStoryGates('cold', topicText, named, place),
       coldMatchText,
       places,
     );

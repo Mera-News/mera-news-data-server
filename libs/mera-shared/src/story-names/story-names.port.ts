@@ -33,12 +33,50 @@ export type StoryNamesOutcome =
   | { status: 'failed'; reason: string }
   | { status: 'unconfigured' };
 
+/** Where a followed story happens: a city, region, country, bloc, or anywhere. */
+export type StoryPlaceLevel =
+  | 'city'
+  | 'region'
+  | 'country'
+  | 'bloc'
+  | 'anywhere';
+
 /**
- * A followed story's gate texts: `{kind, text}` pairs, `[]` when the story
- * has none. Same failed and unconfigured meanings as story names.
+ * A followed story's place, resolved once per topic text. `code` is the ISO
+ * 3166-1 alpha-2 country of a city, region or country, or a bloc's
+ * supranational code (`EU`, `AFRICA`), else empty. `names` are other ways
+ * headlines spell the same place.
  */
-export type StoryGatesOutcome =
-  | { status: 'ok'; gates: { kind: string; text: string }[] }
+export interface StoryPlace {
+  level: StoryPlaceLevel;
+  name: string;
+  code: string;
+  names: string[];
+}
+
+/** Same failed and unconfigured meanings as story names. */
+export type StoryPlaceOutcome =
+  | { status: 'ok'; place: StoryPlace }
+  | { status: 'failed'; reason: string }
+  | { status: 'unconfigured' };
+
+/** One article put to the followed-story check. */
+export interface StoryCheckItem {
+  id: string;
+  title: string;
+  description: string;
+}
+
+/**
+ * Per article: `about` is whether it reports on the story's subject (place
+ * aside), `inPlace` whether what it reports happens in the story's place.
+ * An article missing from `verdicts` is unknown.
+ */
+export type StoryCheckOutcome =
+  | {
+      status: 'ok';
+      verdicts: { id: string; about: boolean; inPlace: boolean }[];
+    }
   | { status: 'failed'; reason: string }
   | { status: 'unconfigured' };
 
@@ -55,14 +93,21 @@ export interface StoryNamesGenerator {
     topicText: string,
     signal?: AbortSignal,
   ): Promise<StoryNamesOutcome>;
-  /**
-   * A FOLLOWED story's gate texts, from the topic text alone (for a place
-   * gate: the city, region or country the story happens in). Never throws.
-   */
-  generateStoryGates(
+  /** A FOLLOWED story's place, from the topic text alone. Never throws. */
+  generateStoryPlace(
     topicText: string,
     signal?: AbortSignal,
-  ): Promise<StoryGatesOutcome>;
+  ): Promise<StoryPlaceOutcome>;
+  /**
+   * Whether each article belongs to a FOLLOWED story: one batched call over
+   * the articles' English title and description. Never throws.
+   */
+  checkStoryArticles(
+    topicText: string,
+    place: StoryPlace | null,
+    items: StoryCheckItem[],
+    signal?: AbortSignal,
+  ): Promise<StoryCheckOutcome>;
 }
 
 export class UnconfiguredStoryNamesGenerator implements StoryNamesGenerator {
@@ -72,7 +117,10 @@ export class UnconfiguredStoryNamesGenerator implements StoryNamesGenerator {
   generatePlaceTerms(): Promise<StoryNamesOutcome> {
     return Promise.resolve({ status: 'unconfigured' });
   }
-  generateStoryGates(): Promise<StoryGatesOutcome> {
+  generateStoryPlace(): Promise<StoryPlaceOutcome> {
+    return Promise.resolve({ status: 'unconfigured' });
+  }
+  checkStoryArticles(): Promise<StoryCheckOutcome> {
     return Promise.resolve({ status: 'unconfigured' });
   }
 }

@@ -1,55 +1,140 @@
+import { CountryCodeMapper } from '@mera/shared';
+import type { ArticleMatchText } from '@mera/shared/retrieval/must-match';
+import type {
+  StoryPlace,
+  StoryPlaceLevel,
+} from '@mera/shared/story-names/story-names.port';
+
 /**
- * A followed story is a topic match plus zero or more gates, and an article
- * joins it only when it passes the topic match and every gate.
+ * A followed story is its topic match plus two gates: where it happens (the
+ * story's place, resolved once per topic text) and what it is about (a
+ * per-article check, cached per topic text and article).
  *
- * A gate is a kind, a text derived from the topic text ("Netherlands" for
- * "Femicide in the Netherlands") and that text's query vector. It passes when
- * the cosine between the gate vector and the article's retrieval vector is at
- * or above its kind's threshold.
- *
- * A kind exists here only with a threshold measured on a labelled set. A
- * generated gate of any other kind is dropped, never applied with a guessed
- * number. Adding a kind or changing a threshold bumps `STORY_GATES_VERSION`,
- * which regenerates stored gates and invalidates cached followed-story answers.
+ * Bumping `STORY_GATES_VERSION` regenerates stored places and invalidates
+ * cached followed-story answers and article checks.
  */
-export const STORY_GATE_KINDS = {
-  /**
-   * Where the story happens. Measured on 40 articles from one followed story
-   * (10 set in the Netherlands, 30 elsewhere), gate text "Netherlands": every
-   * Dutch one scored at least 0.274 and the highest other one 0.287 (a
-   * Luxembourg story), the rest at most 0.246. At 0.27, precision 0.91 and
-   * recall 1.00. The retrieval vector carries the publisher's country, so a
-   * story set abroad from a publisher based in the place can pass.
-   */
-  place: { threshold: 0.27 },
-} as const;
+export const STORY_GATES_VERSION = 2;
 
-export type StoryGateKind = keyof typeof STORY_GATE_KINDS;
+const LEVELS: readonly StoryPlaceLevel[] = [
+  'city',
+  'region',
+  'country',
+  'bloc',
+  'anywhere',
+];
 
-export const STORY_GATES_VERSION = 1;
+/** At most this many other spellings of a place are kept. */
+const MAX_PLACE_NAMES = 6;
 
-export interface StoryGate {
-  kind: StoryGateKind;
-  text: string;
-  vector: number[];
+/**
+ * A stored or generated place, cleaned: a known level, trimmed names of 2 to
+ * 60 characters, deduplicated without case. Null when unusable, which the
+ * caller treats as no place at all.
+ */
+export function cleanStoryPlace(raw: unknown): StoryPlace | null {
+  const p = raw as Partial<StoryPlace> | null;
+  if (!p || !LEVELS.includes(p.level as StoryPlaceLevel)) return null;
+  const level = p.level as StoryPlaceLevel;
+  if (level === 'anywhere') {
+    return { level, name: '', code: '', names: [] };
+  }
+  const clean = (s: unknown) =>
+    typeof s === 'string' ? s.normalize('NFC').trim() : '';
+  const name = clean(p.name);
+  if (name.length < 2 || name.length > 60) return null;
+  const seen = new Set([name.toLowerCase()]);
+  const names: string[] = [];
+  for (const n of Array.isArray(p.names) ? p.names.map(clean) : []) {
+    if (n.length < 2 || n.length > 60 || seen.has(n.toLowerCase())) continue;
+    seen.add(n.toLowerCase());
+    names.push(n);
+    if (names.length === MAX_PLACE_NAMES) break;
+  }
+  return { level, name, code: clean(p.code).toUpperCase(), names };
 }
 
-export const isStoryGateKind = (kind: string): kind is StoryGateKind =>
-  Object.prototype.hasOwnProperty.call(STORY_GATE_KINDS, kind);
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** True when the article vector clears every gate. Vectors are L2-normalized. */
-export function passesStoryGates(
-  gates: StoryGate[],
-  articleVector: number[] | null | undefined,
-): boolean {
-  if (gates.length === 0) return true;
-  if (!articleVector || articleVector.length === 0) return false;
-  return gates.every((g) => {
-    if (g.vector.length !== articleVector.length) return false;
-    let dot = 0;
-    for (let i = 0; i < g.vector.length; i++) {
-      dot += g.vector[i] * articleVector[i];
-    }
-    return dot >= STORY_GATE_KINDS[g.kind].threshold;
+/**
+ * One pattern per spelling. A short all-capitals spelling ("EU", "NYC")
+ * matches only in capitals, so "eu" inside another language's words does not.
+ */
+function placePatterns(place: StoryPlace): RegExp[] {
+  return [place.name, ...place.names].map((n) => {
+    const caseSensitive = n.length <= 3 && n === n.toUpperCase();
+    return new RegExp(
+      `(?<![\\p{L}\\p{N}])${escapeRegExp(n)}(?![\\p{L}\\p{N}])`,
+      caseSensitive ? 'u' : 'iu',
+    );
   });
 }
+
+/** True when the article's title or description names the place. */
+function namesPlace(patterns: RegExp[], text: ArticleMatchText): boolean {
+  const hay = [text.titleEn, text.descriptionEn, text.titleOriginal]
+    .filter((t): t is string => typeof t === 'string' && t.length > 0)
+    .join('\u0001');
+  return patterns.some((p) => p.test(hay));
+}
+
+export interface StoryPlaceArticle {
+  geoTags: { city?: string; region?: string; countryCode: string }[];
+  text: ArticleMatchText;
+  /** The publisher's alpha-3 country, or null when unknown. */
+  publisherCountry: string | null;
+}
+
+/**
+ * Where an article stands against a followed story's place:
+ * - `in`: it happens there (a matching event-place tag, or the text names it,
+ *   or, for a country, an untagged article from a publisher in it);
+ * - `out`: it does not;
+ * - `ask`: an untagged article on a city or region story that does not name
+ *   it, decided by the article check's place answer.
+ */
+export type PlaceStanding = 'in' | 'out' | 'ask';
+
+export function placeStanding(
+  place: StoryPlace,
+  article: StoryPlaceArticle,
+  patterns: RegExp[] = placePatterns(place),
+): PlaceStanding {
+  if (place.level === 'anywhere') return 'in';
+  const spellings = new Set(
+    [place.name, ...place.names].map((n) => n.toLowerCase()),
+  );
+  if (article.geoTags.length > 0) {
+    const hit = article.geoTags.some((t) => {
+      switch (place.level) {
+        case 'city':
+          return !!t.city && spellings.has(t.city.toLowerCase());
+        case 'region':
+          return !!t.region && spellings.has(t.region.toLowerCase());
+        default:
+          return t.countryCode?.toUpperCase() === place.code;
+      }
+    });
+    return hit ? 'in' : 'out';
+  }
+  if (namesPlace(patterns, article.text)) return 'in';
+  if (place.level === 'country') {
+    const alpha3 = place.code ? CountryCodeMapper.toAlpha3(place.code) : null;
+    return alpha3 !== null && article.publisherCountry === alpha3
+      ? 'in'
+      : 'out';
+  }
+  return place.level === 'bloc' ? 'out' : 'ask';
+}
+
+/** `placeStanding` for many articles, building the patterns once. */
+export function placeStandings(
+  place: StoryPlace,
+  articles: StoryPlaceArticle[],
+): PlaceStanding[] {
+  const patterns = placePatterns(place);
+  return articles.map((a) => placeStanding(place, a, patterns));
+}
+
+/** The topic text as the check cache keys it: case, spacing and form folded. */
+export const normalizeStoryText = (text: string): string =>
+  text.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
