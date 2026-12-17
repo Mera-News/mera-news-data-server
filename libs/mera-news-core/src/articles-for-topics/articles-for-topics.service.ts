@@ -306,6 +306,18 @@ const articleMatchText = (a: {
   titleOriginal: a.title,
 });
 
+/** The place anchor's haystack: the match text plus the article's tagged city and region names. */
+const placeMatchText = (
+  a: Parameters<typeof articleMatchText>[0] & {
+    geo_tags?: { city?: string | null; region?: string | null }[] | null;
+  },
+): ArticleMatchText => ({
+  ...articleMatchText(a),
+  places: (a.geo_tags ?? []).flatMap((t) =>
+    [t.city, t.region].filter((n): n is string => !!n),
+  ),
+});
+
 /**
  * A place's region joins the anchor only when its best `places` match is at
  * least this big: a small namesake is usually the wrong place ("Goa" matches
@@ -1868,7 +1880,7 @@ export class ArticlesForTopicsService {
       'warm',
       topicText,
       linkedArticles,
-      articleMatchText,
+      placeMatchText,
       places,
     );
 
@@ -2151,7 +2163,7 @@ export class ArticlesForTopicsService {
       place === undefined
         ? named
         : await this.applyStoryGates('cold', topicText, named, place),
-      coldMatchText,
+      (r) => placeMatchText(r as Parameters<typeof placeMatchText>[0]),
       places,
     );
 

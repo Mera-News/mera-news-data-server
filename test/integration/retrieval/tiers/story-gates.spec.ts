@@ -1,5 +1,8 @@
 import { Types } from 'mongoose';
-import { STORY_NAMES_GENERATOR } from '@mera/shared/story-names/story-names.port';
+import {
+  PLACE_TERMS_PROMPT_VERSION,
+  STORY_NAMES_GENERATOR,
+} from '@mera/shared/story-names/story-names.port';
 import type {
   StoryCheckItem,
   StoryCheckOutcome,
@@ -92,7 +95,7 @@ class FakeGenerator implements StoryNamesGenerator {
 interface Art {
   title: string;
   country?: string;
-  geo?: { city?: string; countryCode: string }[];
+  geo?: { city?: string; countryCode: string; source?: 'url' }[];
 }
 
 describe('followed-story place and subject gates', () => {
@@ -373,5 +376,28 @@ describe('followed-story place and subject gates', () => {
     expect(await resolve(text, false)).toEqual(Object.values(ids));
     expect(gen.placeCalls).toEqual([]);
     expect(gen.checked).toEqual([]);
+  });
+
+  it('a loose place anchor keeps an article tagged with the place from its address', async () => {
+    const text = 'Rajkot water supply';
+    const topicId = await seedTopic(api.connection, text, {
+      place_terms: ['Rajkot'],
+      place_regions: [],
+      place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+    });
+    const tagged = await article({
+      title: 'Water cuts announced for three days',
+      country: 'IND',
+      geo: [{ city: 'rajkot', countryCode: 'IN', source: 'url' }],
+    });
+    const elsewhere = await article({
+      title: 'Water tanker strike ends',
+      country: 'IND',
+    });
+    for (const id of [tagged, elsewhere]) {
+      await seedTopicLink(api.connection, topicId, new Types.ObjectId(id), 0.9);
+    }
+
+    expect(await resolve(text, false)).toEqual([tagged]);
   });
 });

@@ -15,6 +15,8 @@ export interface ArticleMatchText {
   descriptionEn?: string | null;
   /** Original-language title, so native-language mentions still match. */
   titleOriginal?: string | null;
+  /** Place names tagged on the article (city, region); only the place anchor sends them. */
+  places?: readonly string[] | null;
 }
 
 /**
@@ -24,7 +26,12 @@ export interface ArticleMatchText {
  * Do not "tidy" it to whitespace.
  */
 export function buildHaystack(text: ArticleMatchText): string {
-  return [text.titleEn, text.descriptionEn, text.titleOriginal]
+  return [
+    text.titleEn,
+    text.descriptionEn,
+    text.titleOriginal,
+    ...(text.places ?? []),
+  ]
     .filter((s): s is string => typeof s === 'string' && s.length > 0)
     .join('\u0001')
     .toLowerCase();
