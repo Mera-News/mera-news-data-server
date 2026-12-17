@@ -37,6 +37,11 @@ export interface GeoTag {
    * region-only or supranational tag.
    */
   geonameId?: number;
+  /**
+   * `url` when ingest read the place from the article's address (a section
+   * such as `/city/<name>/`). Absent on a model tag.
+   */
+  source?: 'url';
 }
 
 /** The tag payload extracted for one article. */

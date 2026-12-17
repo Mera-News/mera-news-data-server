@@ -145,15 +145,7 @@ export class PlaceGazetteer {
       const hit = (this.byName.get(normPlaceName(city)) ?? []).find(
         (r) => !cc || r.countryCode === cc,
       );
-      if (hit) {
-        const tag: GeoTag = {
-          countryCode: hit.countryCode,
-          city: normPlaceName(hit.normalized || hit.city),
-        };
-        if (hit.region) tag.region = normPlaceName(hit.region);
-        if (typeof hit.geonameId === 'number') tag.geonameId = hit.geonameId;
-        return tag;
-      }
+      if (hit) return cityTag(hit);
     }
     if (!cc) return null;
     if (region) {
@@ -167,6 +159,36 @@ export class PlaceGazetteer {
     if (region) tag.region = normPlaceName(region);
     return tag;
   }
+
+  /**
+   * A name that is a real place of `alpha2`: its most populous city of that
+   * name, else its admin1 region of that name, else null. Unlike `canonicalize`
+   * it never keeps an unknown name, so it can judge words that may not be
+   * places at all.
+   */
+  strictLookup(name: string, alpha2: string): GeoTag | null {
+    const key = normPlaceName(name);
+    const hit = (this.byName.get(key) ?? []).find(
+      (r) => r.countryCode === alpha2,
+    );
+    if (hit) return cityTag(hit);
+    const region = (this.regionByName.get(key) ?? []).find(
+      (x) => x.cc === alpha2,
+    );
+    return region
+      ? { countryCode: alpha2, region: normPlaceName(region.name) }
+      : null;
+  }
+}
+
+function cityTag(hit: PlaceRow): GeoTag {
+  const tag: GeoTag = {
+    countryCode: hit.countryCode,
+    city: normPlaceName(hit.normalized || hit.city),
+  };
+  if (hit.region) tag.region = normPlaceName(hit.region);
+  if (typeof hit.geonameId === 'number') tag.geonameId = hit.geonameId;
+  return tag;
 }
 
 /**
