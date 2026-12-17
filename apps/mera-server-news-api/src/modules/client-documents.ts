@@ -166,6 +166,48 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
   }
 `,
 
+  GetArticlesForCountryOrdered: `
+  query GetArticlesForCountryOrdered(
+    $countryCode: String
+    $first: Int
+    $after: String
+    $order: PublisherArticleOrder
+  ) {
+    articlesForCountry(countryCode: $countryCode, first: $first, after: $after, order: $order) {
+      articles {
+        _id
+        title
+        title_en_internal_only
+        description
+        description_en_internal_only
+        pubDate
+        article_url
+        image_url
+        creator
+        source_uri
+        original_language_code
+        geo_tags {
+          city
+          region
+          countryCode
+        }
+        event_type
+        entities
+        publicationSource {
+          _id
+          publication_name
+          country_code
+        }
+      }
+      pageInfo {
+        endCursor
+        hasNextPage
+        pageSize
+      }
+    }
+  }
+`,
+
   GetArticlesForPublisherNoOrder: `
   query GetArticlesForPublisherNoOrder($newsPublisherId: ID!, $first: Int, $after: String) {
     articlesForPublisher(newsPublisherId: $newsPublisherId, first: $first, after: $after) {
@@ -182,6 +224,11 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
         creator
         source_uri
         original_language_code
+        geo_tags {
+          city
+          region
+          countryCode
+        }
         publicationSource {
           _id
           publication_name
@@ -767,6 +814,11 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
         creator
         source_uri
         original_language_code
+        geo_tags {
+          city
+          region
+          countryCode
+        }
         publicationSource {
           _id
           publication_name
