@@ -355,7 +355,7 @@ export class InternalNewsResolver {
   @Query(() => ArticlesForPublicationSourceResponse, {
     name: 'articlesForPublisher',
     description:
-      "A publisher's articles across all its feeds. Default order TOP_HEADLINES: last 24h sorted by largest cluster size. order NEWEST: newest first over 48h.",
+      "A publisher's articles across all its feeds. Default order TOP_HEADLINES: last 24h, one article per story, ranked by how many publications carry the story, then cluster size, then newest. order NEWEST: newest first over 48h.",
   })
   async articlesForPublisher(
     @Args('newsPublisherId', { type: () => ID }) newsPublisherId: string,

@@ -17,6 +17,7 @@ import {
 import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
 import { NewsArticleService } from '../news-article/news-article.service';
 import { DEFAULT_PAGE_SIZE } from '../constants';
+import { decodeOffsetCursor, encodeOffsetCursor } from './offset-cursor';
 import { toHeadlineScopeKey } from '../headline-scope/headline-scope-key';
 import {
   DEFAULT_HEADLINE_VIEW_WINDOW_HOURS,
@@ -47,47 +48,6 @@ export const MAX_TOP_HEADLINES_PAGE_SIZE = 200;
 
 /** `$slice` takes a 32-bit position. */
 const MAX_SLICE_POSITION = 2 ** 31 - 1;
-
-interface OffsetCursor {
-  offset: number;
-  builtAt?: string;
-}
-
-/**
- * Encode an offset-based cursor. The materialized editions are an ordered array,
- * so paging is a simple offset — the keyset cursors in `@mera/shared` are
- * sort-key-shaped and don't fit, hence this tiny local codec. Only a
- * per-headline cursor carries `builtAt`; `pageInfo` cursors never do, so
- * shipped clients keep paging across a rebuild.
- */
-function encodeOffsetCursor(offset: number, builtAt?: Date | null): string {
-  const payload: OffsetCursor = builtAt
-    ? { offset, builtAt: new Date(builtAt).toISOString() }
-    : { offset };
-  return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64');
-}
-
-/** Decode an offset cursor. Returns null on any malformed/invalid input. */
-function decodeOffsetCursor(cursor: string): OffsetCursor | null {
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(cursor, 'base64').toString('utf-8'),
-    ) as { offset?: unknown; builtAt?: unknown };
-    if (
-      typeof parsed.offset === 'number' &&
-      Number.isInteger(parsed.offset) &&
-      parsed.offset >= 0 &&
-      (parsed.builtAt === undefined || typeof parsed.builtAt === 'string')
-    ) {
-      return parsed.builtAt === undefined
-        ? { offset: parsed.offset }
-        : { offset: parsed.offset, builtAt: parsed.builtAt };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 export function clampTopHeadlinesPageSize(first: number): number {
   const n = Number.isFinite(first) ? Math.floor(first) : DEFAULT_PAGE_SIZE;

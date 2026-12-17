@@ -2,7 +2,7 @@ import { registerEnumType } from '@nestjs/graphql';
 
 /** Ordering for `articlesForPublisher` and `articlesForCountry`. */
 export enum PublisherArticleOrder {
-  /** The original view: last 24h, ranked by largest cluster size. */
+  /** Last 24h, top stories first (see the registered description). */
   TOP_HEADLINES = 'TOP_HEADLINES',
   /** Newest first across all of the scope's feeds, 48h, deduped by URL. */
   NEWEST = 'NEWEST',
@@ -14,7 +14,7 @@ registerEnumType(PublisherArticleOrder, {
   valuesMap: {
     TOP_HEADLINES: {
       description:
-        'Last 24h ranked by largest cluster size (the original behaviour).',
+        'Last 24h, top stories first. A publisher: one article per story, ranked by how many publications carry it. A country: ranked by largest cluster size.',
     },
     NEWEST: {
       description:

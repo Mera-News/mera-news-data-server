@@ -36,8 +36,15 @@ import {
   DEFAULT_PAGE_SIZE,
   HEAVY_ARTICLE_FIELDS_EXCLUSION,
 } from '../constants';
-import { toHeadlineScopeKey } from '../headline-scope/headline-scope-key';
+import {
+  GLOBAL_SCOPE_KEY,
+  toHeadlineScopeKey,
+} from '../headline-scope/headline-scope-key';
 import { pickEditionCard } from '../world-headlines/reading-rank';
+import {
+  decodeOffsetCursor,
+  encodeOffsetCursor,
+} from '../top-headlines/offset-cursor';
 
 const MS_PER_HOUR = 60 * 60 * 1000;
 const TOP_HEADLINES_WINDOW_HOURS = 24;
@@ -52,6 +59,8 @@ const NEWEST_WINDOW_HOURS = 48;
  * must not be able to ask for the whole 48h in one page.
  */
 export const MAX_NEWEST_PAGE_SIZE = 50;
+/** Page-size ceiling for a publisher's top headlines, as for the editions. */
+const MAX_PUBLISHER_TOP_PAGE_SIZE = 200;
 
 /**
  * How `articlesForPublisher` orders a publisher's articles.
@@ -301,7 +310,9 @@ export class NewsArticleService {
   }
 
   /**
-   * Top headlines aggregated across all of a publisher's feeds.
+   * A publisher's articles across all its feeds. `TOP_HEADLINES` is its last
+   * 24h, one card per story, ranked by how many publications carry the story
+   * (see `publisherTopHeadlineIds`); `NEWEST` is newest first over 48h.
    */
   async articlesForPublisher(
     newsPublisherId: string,
@@ -309,21 +320,211 @@ export class NewsArticleService {
     after?: string,
     order: PublisherArticleSort = 'TOP_HEADLINES',
   ): Promise<ArticlesForPublicationSourceResponse> {
-    const sourceIds = await this.publicationSourceIdsFor({
-      newsPublisherId: new Types.ObjectId(newsPublisherId),
-    });
     if (order === 'NEWEST') {
+      const sourceIds = await this.publicationSourceIdsFor({
+        newsPublisherId: new Types.ObjectId(newsPublisherId),
+      });
       return this.newestArticles(
         { publicationSourceId: { $in: sourceIds } },
         first,
         after,
       );
     }
-    return this.topHeadlines(
-      { publicationSourceId: { $in: sourceIds } },
-      first,
-      after,
+    const pageSize = Math.min(
+      Math.max(1, Math.floor(Number(first) || DEFAULT_PAGE_SIZE)),
+      MAX_PUBLISHER_TOP_PAGE_SIZE,
     );
+    const cursor = after ? decodeOffsetCursor(after) : null;
+    // A cursor this order cannot read (an older keyset one) ends the list: a
+    // restart would hand back rows the caller already holds as a new page.
+    if (after && !cursor) {
+      return {
+        articles: [],
+        pageInfo: { endCursor: null, hasNextPage: false, pageSize },
+        itemCursors: [],
+      };
+    }
+    const offset = cursor?.offset ?? 0;
+    const ids = await this.publisherTopHeadlineIds(newsPublisherId);
+    const pageIds = ids.slice(offset, offset + pageSize);
+    const hasNextPage = offset + pageSize < ids.length;
+
+    const rows = (await this.newsArticleModel
+      .aggregate([
+        {
+          $match: {
+            _id: { $in: pageIds.map((id) => new Types.ObjectId(id)) },
+            ...SERVABLE_URL_SECURITY_FILTER,
+          },
+        },
+        {
+          $lookup: {
+            from: 'publication-source',
+            localField: 'publicationSourceId',
+            foreignField: '_id',
+            as: 'publicationSource',
+          },
+        },
+        {
+          $unwind: {
+            path: '$publicationSource',
+            preserveNullAndEmptyArrays: true,
+          },
+        },
+        { $project: { ...HEAVY_ARTICLE_FIELDS_EXCLUSION } },
+      ])
+      .exec()) as Array<NewsArticle & { _id: Types.ObjectId }>;
+    const byId = new Map(rows.map((r) => [String(r._id), r]));
+    // A row that expired since the list was cached drops its slot.
+    const kept = pageIds.flatMap((id, i) => {
+      const row = byId.get(id);
+      return row ? [{ row, position: offset + i + 1 }] : [];
+    });
+
+    return {
+      articles: kept.map((k) => k.row) as unknown as NewsArticle[],
+      pageInfo: {
+        endCursor: hasNextPage ? encodeOffsetCursor(offset + pageSize) : null,
+        hasNextPage,
+        pageSize,
+      },
+      itemCursors: kept.map((k) => encodeOffsetCursor(k.position)),
+    };
+  }
+
+  /**
+   * A publisher's last-24h article ids, one per story, best first: how many
+   * publications carry the story (the edition's `publisherCount` for the
+   * story's `stableClusterId`, in GLOBAL or a country the publisher's feeds
+   * are in), then the story's largest live cluster, then newest. A story in
+   * neither edition counts 0 there. The list is user-independent and editions
+   * change hourly, so it is cached like the other top-headline pools.
+   */
+  private async publisherTopHeadlineIds(
+    newsPublisherId: string,
+  ): Promise<string[]> {
+    const cacheKey = `publisher-top:${newsPublisherId}`;
+    const cached = await this.cacheManager.get<string[]>(cacheKey);
+    if (cached) return cached;
+
+    const sources = await this.publicationSourceModel
+      .find({ newsPublisherId: new Types.ObjectId(newsPublisherId) })
+      .select('_id country_code')
+      .lean()
+      .exec();
+    const scopeKeys = [
+      GLOBAL_SCOPE_KEY,
+      ...new Set(
+        sources.map((s) => s.country_code).filter((c): c is string => !!c),
+      ),
+    ];
+    const cutoff = new Date(
+      Date.now() - TOP_HEADLINES_WINDOW_HOURS * MS_PER_HOUR,
+    );
+
+    const [articles, editions] = await Promise.all([
+      this.newsArticleModel
+        .aggregate<{
+          _id: Types.ObjectId;
+          createdAt: Date;
+          story_key?: Types.ObjectId | null;
+          clusters: {
+            _id: Types.ObjectId;
+            clusterSize?: number;
+            stableClusterId?: string | null;
+          }[];
+        }>([
+          {
+            $match: {
+              publicationSourceId: { $in: sources.map((s) => s._id) },
+              createdAt: { $gte: cutoff },
+              ...SERVABLE_URL_SECURITY_FILTER,
+            },
+          },
+          { $project: { _id: 1, createdAt: 1, story_key: 1 } },
+          {
+            $lookup: {
+              from: 'cluster-article-link',
+              localField: '_id',
+              foreignField: 'articleId',
+              pipeline: [{ $project: { _id: 0, clusterId: 1 } }],
+              as: 'links',
+            },
+          },
+          {
+            $lookup: {
+              from: 'news-cluster',
+              localField: 'links.clusterId',
+              foreignField: '_id',
+              pipeline: [{ $project: { clusterSize: 1, stableClusterId: 1 } }],
+              as: 'clusters',
+            },
+          },
+          { $project: { links: 0 } },
+        ])
+        .exec(),
+      this.headlineEditionModel
+        .find({ scopeKey: { $in: scopeKeys } })
+        .select('entries.stableClusterId entries.publisherCount')
+        .lean<Pick<HeadlineEdition, 'entries'>[]>()
+        .exec(),
+    ]);
+
+    const publishersByStory = new Map<string, number>();
+    for (const edition of editions) {
+      for (const e of edition.entries ?? []) {
+        if (!e.stableClusterId) continue;
+        const n = e.publisherCount ?? 0;
+        if (n > (publishersByStory.get(e.stableClusterId) ?? 0))
+          publishersByStory.set(e.stableClusterId, n);
+      }
+    }
+
+    const ranked = articles.map((a) => {
+      let largest: (typeof a.clusters)[number] | undefined;
+      let publisherCount = 0;
+      for (const c of a.clusters) {
+        if (!largest || (c.clusterSize ?? 0) > (largest.clusterSize ?? 0))
+          largest = c;
+        if (c.stableClusterId)
+          publisherCount = Math.max(
+            publisherCount,
+            publishersByStory.get(c.stableClusterId) ?? 0,
+          );
+      }
+      const id = String(a._id);
+      return {
+        id,
+        createdAt: new Date(a.createdAt).getTime(),
+        publisherCount,
+        clusterSize: largest?.clusterSize ?? 0,
+        // Two keys, so a story is one card whether its copies share a
+        // cluster or only a story key.
+        keys: [
+          largest
+            ? `c:${largest.stableClusterId ?? String(largest._id)}`
+            : null,
+          `s:${a.story_key ? String(a.story_key) : id}`,
+        ].filter((k): k is string => k !== null),
+      };
+    });
+    ranked.sort(
+      (a, b) =>
+        b.publisherCount - a.publisherCount ||
+        b.clusterSize - a.clusterSize ||
+        b.createdAt - a.createdAt ||
+        (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+    );
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const r of ranked) {
+      if (r.keys.some((k) => seen.has(k))) continue;
+      r.keys.forEach((k) => seen.add(k));
+      ids.push(r.id);
+    }
+
+    await this.cacheManager.set(cacheKey, ids, TOP_HEADLINES_CACHE_TTL_MS);
+    return ids;
   }
 
   /**
