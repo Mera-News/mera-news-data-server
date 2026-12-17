@@ -78,7 +78,12 @@ function namesPlace(patterns: RegExp[], text: ArticleMatchText): boolean {
 }
 
 export interface StoryPlaceArticle {
-  geoTags: { city?: string; region?: string; countryCode: string }[];
+  geoTags: {
+    city?: string;
+    region?: string;
+    countryCode: string;
+    source?: string;
+  }[];
   text: ArticleMatchText;
   /** The publisher's alpha-3 country, or null when unknown. */
   publisherCountry: string | null;
@@ -87,12 +92,18 @@ export interface StoryPlaceArticle {
 /**
  * Where an article stands against a followed story's place:
  * - `in`: it happens there (a matching event-place tag, or the text names it,
- *   or, for a country, an untagged article from a publisher in it);
+ *   or, for a country, an untagged article from a publisher in it). A tag
+ *   from the article's address is the desk's place, not the story's: a match
+ *   admits, a miss counts as untagged;
  * - `out`: it does not;
  * - `ask`: an untagged article on a city or region story that does not name
  *   it, decided by the article check's place answer.
  */
 export type PlaceStanding = 'in' | 'out' | 'ask';
+
+/** True for a tag read from the article's address (the desk's place). */
+export const isAddressTag = (t: { source?: string }): boolean =>
+  t.source === 'url';
 
 export function placeStanding(
   place: StoryPlace,
@@ -103,19 +114,19 @@ export function placeStanding(
   const spellings = new Set(
     [place.name, ...place.names].map((n) => n.toLowerCase()),
   );
-  if (article.geoTags.length > 0) {
-    const hit = article.geoTags.some((t) => {
-      switch (place.level) {
-        case 'city':
-          return !!t.city && spellings.has(t.city.toLowerCase());
-        case 'region':
-          return !!t.region && spellings.has(t.region.toLowerCase());
-        default:
-          return t.countryCode?.toUpperCase() === place.code;
-      }
-    });
-    return hit ? 'in' : 'out';
-  }
+  const hits = (t: StoryPlaceArticle['geoTags'][number]): boolean => {
+    switch (place.level) {
+      case 'city':
+        return !!t.city && spellings.has(t.city.toLowerCase());
+      case 'region':
+        return !!t.region && spellings.has(t.region.toLowerCase());
+      default:
+        return t.countryCode?.toUpperCase() === place.code;
+    }
+  };
+  if (article.geoTags.some((t) => isAddressTag(t) && hits(t))) return 'in';
+  const eventTags = article.geoTags.filter((t) => !isAddressTag(t));
+  if (eventTags.length > 0) return eventTags.some(hits) ? 'in' : 'out';
   if (namesPlace(patterns, article.text)) return 'in';
   if (place.level === 'country') {
     const alpha3 = place.code ? CountryCodeMapper.toAlpha3(place.code) : null;

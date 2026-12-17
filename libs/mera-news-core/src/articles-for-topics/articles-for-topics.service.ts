@@ -92,6 +92,7 @@ import { NewsArticleService } from '../news-article/news-article.service';
 import { HEAVY_ARTICLE_FIELDS_EXCLUSION } from '../constants';
 import {
   STORY_GATES_VERSION,
+  isAddressTag,
   cleanStoryPlace,
   normalizeStoryText,
   placeStandings,
@@ -353,7 +354,12 @@ type StoryVerdict = { a: boolean; p: boolean };
 type StoryGateRow = {
   _id: Types.ObjectId;
   publicationSourceId?: Types.ObjectId;
-  geo_tags?: { city?: string; region?: string; countryCode: string }[];
+  geo_tags?: {
+    city?: string;
+    region?: string;
+    countryCode: string;
+    source?: string;
+  }[];
   title_en?: string | null;
   title_en_internal_only?: string | null;
   description_en?: string | null;
@@ -1049,7 +1055,11 @@ export class ArticlesForTopicsService {
     const ids = [
       ...new Set(
         rows
-          .filter((r) => !r.geo_tags?.length && r.publicationSourceId)
+          .filter(
+            (r) =>
+              !r.geo_tags?.some((t) => !isAddressTag(t)) &&
+              r.publicationSourceId,
+          )
           .map((r) => r.publicationSourceId!.toString()),
       ),
     ];

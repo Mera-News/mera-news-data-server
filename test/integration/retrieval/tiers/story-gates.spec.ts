@@ -239,6 +239,74 @@ describe('followed-story place and subject gates', () => {
     );
   });
 
+  it('a tag from the address never vetoes a strict story; it only admits', async () => {
+    const text = 'Mumbai monsoon';
+    gen.place = {
+      status: 'ok',
+      place: { level: 'city', name: 'Mumbai', code: 'IN', names: [] },
+    };
+    gen.verdicts = {
+      'Mumbai local trains halted as rains lash city': [true, true],
+      'Waterlogging on the highway': [true, true],
+      'Ferry service suspended': [true, false],
+    };
+    const desk = [{ city: 'thane', countryCode: 'IN', source: 'url' as const }];
+    const ids = await warmTopic(text, [
+      {
+        title: 'Mumbai local trains halted as rains lash city',
+        country: 'IND',
+        geo: desk,
+      },
+      { title: 'Waterlogging on the highway', country: 'IND', geo: desk },
+      { title: 'Ferry service suspended', country: 'IND', geo: desk },
+      {
+        title: 'Rain alert for the weekend',
+        country: 'IND',
+        geo: [{ city: 'mumbai', countryCode: 'IN', source: 'url' }],
+      },
+    ]);
+
+    expect((await resolve(text)).sort()).toEqual(
+      [
+        ids['Mumbai local trains halted as rains lash city'],
+        ids['Waterlogging on the highway'],
+        ids['Rain alert for the weekend'],
+      ].sort(),
+    );
+  });
+
+  it('a country story reads an address tag as untagged', async () => {
+    const text = 'Pakistan floods relief';
+    gen.place = {
+      status: 'ok',
+      place: { level: 'country', name: 'Pakistan', code: 'PK', names: [] },
+    };
+    const ids = await warmTopic(text, [
+      {
+        title: 'Pakistan floods displace thousands',
+        country: 'IND',
+        geo: [{ city: 'delhi', countryCode: 'IN', source: 'url' }],
+      },
+      {
+        title: 'Relief convoys reach the south',
+        country: 'PAK',
+        geo: [{ city: 'delhi', countryCode: 'IN', source: 'url' }],
+      },
+      {
+        title: 'Relief camps fill up',
+        country: 'IND',
+        geo: [{ city: 'delhi', countryCode: 'IN', source: 'url' }],
+      },
+    ]);
+
+    expect((await resolve(text)).sort()).toEqual(
+      [
+        ids['Pakistan floods displace thousands'],
+        ids['Relief convoys reach the south'],
+      ].sort(),
+    );
+  });
+
   it('a short capital spelling matches only in capitals', async () => {
     const text = 'EU AI Act';
     gen.place = {
