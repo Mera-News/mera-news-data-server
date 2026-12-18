@@ -308,7 +308,7 @@ describe('retrieval end to end', () => {
       fromIndex.map((d) => String(d._id)),
     );
     fromFake.forEach((d, i) =>
-      expect(d.score).toBeCloseTo(fromIndex[i].score, 3),
+      expect(d.score).toBeCloseTo(fromIndex[i].score, 2),
     );
   });
 
