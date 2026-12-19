@@ -56,15 +56,50 @@ export interface RetentionRule {
 const HOURS = 3600_000;
 const DAYS = 24 * HOURS;
 
+const DEFAULT_STORY_KEEP_MAX_AGE_HOURS = 168;
+const ARTICLE_MAX_AGE_MS = 48 * HOURS;
+
+/**
+ * How long an article a followed story linked is kept (`STORY_KEEP_MAX_AGE_HOURS`,
+ * default a week), and how far back a followed story reads. Never below the
+ * 48h every article gets. Read on each call: this file loads before the
+ * config module has read `.env`.
+ */
+export function storyKeepMaxAgeMs(): number {
+  const hours = Number(process.env.STORY_KEEP_MAX_AGE_HOURS);
+  const ms =
+    (Number.isFinite(hours) && hours > 0
+      ? hours
+      : DEFAULT_STORY_KEEP_MAX_AGE_HOURS) * HOURS;
+  return Math.max(ms, ARTICLE_MAX_AGE_MS);
+}
+
+const ARTICLE_CASCADE: RetentionCascade[] = [
+  { model: 'ClusterArticleLink', foreignKey: 'articleId' },
+  { model: 'TopicArticleLink', foreignKey: 'articleId' },
+];
+
 export const RETENTION_RULES: RetentionRule[] = [
+  // Two lifetimes for articles. `story_kept` is set by the topic linker on an
+  // article it links to a topic a followed story asked for within the keep
+  // age; every other article goes at 48h. The linker only links articles under
+  // 24h old, so a row this 48h rule selects can never gain the flag between
+  // the select and the delete.
   {
     model: 'NewsArticle',
     ageField: 'createdAt',
-    maxAgeMs: 48 * HOURS,
-    cascade: [
-      { model: 'ClusterArticleLink', foreignKey: 'articleId' },
-      { model: 'TopicArticleLink', foreignKey: 'articleId' },
-    ],
+    maxAgeMs: ARTICLE_MAX_AGE_MS,
+    filter: { story_kept: { $ne: true } },
+    cascade: ARTICLE_CASCADE,
+  },
+  {
+    model: 'NewsArticle',
+    ageField: 'createdAt',
+    // A getter, so the setting is read when the sweep runs, not at import.
+    get maxAgeMs() {
+      return storyKeepMaxAgeMs();
+    },
+    cascade: ARTICLE_CASCADE,
   },
   {
     model: 'NewsCluster',

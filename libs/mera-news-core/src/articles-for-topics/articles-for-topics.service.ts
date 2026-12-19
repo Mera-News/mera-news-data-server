@@ -36,7 +36,7 @@ import {
   TopicArticleLink,
   TopicArticleLinkDocument,
 } from '@mera/models/models/topic-article-link.model';
-import { orderRelatedArticles } from '@mera/shared';
+import { orderRelatedArticles, storyKeepMaxAgeMs } from '@mera/shared';
 import {
   isCalibratedEmbedding,
   vectorMinScore,
@@ -127,12 +127,11 @@ const TOPIC_CACHE_TTL_MS = 60 * 60 * 1000;
 // RELATED_EMPTY_CACHE_TTL_MS for a complete empty one.
 const DEFAULT_EMPTY_CACHE_TTL_MS = 60 * 60 * 1000;
 const CUTOFF_HOURS = 24;
-// A followed story reaches back over all the coverage the corpus still holds
-// (articles expire at 48h), so a follow a day after the last article is not empty.
-const STRICT_CUTOFF_HOURS = 48;
+// A followed story reaches back over the story keep age (a week by default):
+// articles it matched are kept that long, the rest expire at 48h.
 const cutoffFor = (strict: boolean): Date =>
   new Date(
-    Date.now() - (strict ? STRICT_CUTOFF_HOURS : CUTOFF_HOURS) * 60 * 60 * 1000,
+    Date.now() - (strict ? storyKeepMaxAgeMs() : CUTOFF_HOURS * 60 * 60 * 1000),
   );
 // Heap backstop on how many siblings one story may order at once. Not a product
 // cap — the write side bounds cluster size nowhere, and the worst story measured
@@ -390,8 +389,6 @@ const STORY_CHECK_BATCH = 20;
 const STORY_CHECK_WAIT_MS = 4000;
 /** A check call keeps running past the wait, so its verdicts are cached for the next request. */
 const STORY_CHECK_CALL_TIMEOUT_MS = 30_000;
-/** Articles expire at 48h, so a verdict is never needed longer. */
-const STORY_CHECK_CACHE_TTL_MS = 48 * 60 * 60 * 1000;
 
 /** A cached check verdict: `a` about the subject, `p` happens in the place. */
 type StoryVerdict = { a: boolean; p: boolean };
@@ -1342,7 +1339,8 @@ export class ArticlesForTopicsService {
               const verdict = { a: v.about === true, p: v.inPlace === true };
               fresh.set(v.id, verdict);
               await this.cacheManager
-                .set(keyOf(v.id), verdict, STORY_CHECK_CACHE_TTL_MS)
+                // Kept as long as a followed story can still read the article.
+                .set(keyOf(v.id), verdict, storyKeepMaxAgeMs())
                 .catch(() => undefined);
             }
           })
@@ -1365,7 +1363,7 @@ export class ArticlesForTopicsService {
   /**
    * Classify-cache key. The strict key carries the story-names prompt version,
    * so answers filtered by older names (or by nothing) are never served after
-   * a bump, and its 48h window, since it answers more than the loose key. The
+   * a bump, and its window in hours, since it answers more than the loose key. The
    * loose key carries the place-terms prompt version for the same reason.
    * Both carry `n1`, the newest-first order, so no answer cached in the old
    * order is served.
@@ -1373,7 +1371,7 @@ export class ArticlesForTopicsService {
   private buildCacheKey(topicText: string, strict = false): string {
     const hash = createHash('sha256').update(topicText).digest('hex');
     return strict
-      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w48:n1:${hash}`
+      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:n1:${hash}`
       : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n1:${hash}`;
   }
 
@@ -1596,6 +1594,9 @@ export class ArticlesForTopicsService {
     // a short TTL, so keying retention off warm/cold traffic alone would make a
     // topic's survival depend on cache behaviour. Fire-and-forget.
     this.touchTopics(topics.map((t) => t.topicText));
+    this.touchStories(
+      topics.filter((t) => t.strictMatch).map((t) => t.topicText),
+    );
 
     return classifications;
   }
@@ -1632,6 +1633,34 @@ export class ArticlesForTopicsService {
       .catch((err: unknown) => {
         this.logger.warn(
           `lastRequestedAt touch failed (non-fatal): ${(err as Error).message}`,
+        );
+      });
+  }
+
+  /**
+   * Refresh `UserTopic.story_requested_at` for followed-story texts, which tells
+   * the topic linker to keep what it matches. Same throttle, fire-and-forget
+   * and anonymity as `touchTopics`.
+   */
+  private touchStories(topicTexts: string[]): void {
+    const texts = Array.from(new Set(topicTexts));
+    if (texts.length === 0) return;
+
+    const now = Date.now();
+    void this.userTopicModel
+      .updateMany(
+        {
+          news_topic_text: { $in: texts },
+          $or: [
+            { story_requested_at: { $lt: new Date(now - TOUCH_THROTTLE_MS) } },
+            { story_requested_at: { $exists: false } },
+          ],
+        },
+        { $set: { story_requested_at: new Date(now) } },
+      )
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `story_requested_at touch failed (non-fatal): ${(err as Error).message}`,
         );
       });
   }

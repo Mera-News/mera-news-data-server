@@ -265,7 +265,8 @@ describe('topic matches, newest first, with place-name matches', () => {
       hoursAgo(1),
       vectorWithScore(text, 0.75),
     );
-    await article('Nieuw-West street party', hoursAgo(50));
+    // Past the followed-story window (the keep age, a week by default).
+    await article('Nieuw-West street party', hoursAgo(7 * 24 + 2));
     // The article check calls the party death off subject for a place follow.
     gen.verdicts = { [RADION]: [false, true], [ARREST]: [true, true] };
 
@@ -362,5 +363,72 @@ describe('topic matches, newest first, with place-name matches', () => {
     expect(call.filter).toEqual({ createdAt: { $gte: expect.any(Date) } });
     expect(call.limit).toBe(1000);
     expect(call.numCandidates).toBe(2000);
+  });
+
+  /** A followed-story row whose names, place and gates are already resolved. */
+  const seedStory = (text: string, overrides: Record<string, unknown> = {}) =>
+    seedTopic(api.connection, text, {
+      must_match: [],
+      must_match_version: STORY_NAMES_PROMPT_VERSION,
+      story_place: null,
+      story_gates_version: STORY_GATES_VERSION,
+      ...overrides,
+    });
+
+  it('a followed story reaches back over the keep age, a loose topic does not', async () => {
+    const story = 'Lisbon metro strike';
+    const loose = 'Lisbon metro fares';
+    await seedStory(story);
+    await seedTopic(api.connection, loose, {
+      place_terms: [],
+      place_regions: [],
+      place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+    });
+    const kept = await article(
+      'Lisbon metro strike enters its fourth day',
+      hoursAgo(4 * 24),
+      vectorWithScore(story, 0.9),
+      { story_kept: true },
+    );
+    await article(
+      'Lisbon metro fares rise',
+      hoursAgo(4 * 24),
+      vectorWithScore(loose, 0.9),
+    );
+    gen.verdicts = {
+      'Lisbon metro strike enters its fourth day': [true, true],
+    };
+
+    expect(await resolve(story, true)).toEqual([kept]);
+    expect(await resolve(loose)).toEqual([]);
+  });
+
+  it('a followed-story request stamps the row as requested by a story, a loose one does not', async () => {
+    const story = 'Porto bridge closure';
+    const loose = 'Porto bridge tolls';
+    const long = { lastRequestedAt: hoursAgo(10) };
+    await seedStory(story, long);
+    await seedTopic(api.connection, loose, long);
+    const row = (text: string) =>
+      api.connection
+        .collection('user-topic')
+        .findOne({ news_topic_text: text });
+    // Both writes are fire and forget: poll the row until one lands.
+    const until = async (text: string, field: string) => {
+      for (let i = 0; i < 50; i++) {
+        const r = await row(text);
+        if (r?.[field] instanceof Date && r[field] > hoursAgo(1)) return r;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      throw new Error(`${field} never written`);
+    };
+
+    await resolve(story, true);
+    await resolve(loose);
+
+    await until(story, 'story_requested_at');
+    expect(
+      (await until(loose, 'lastRequestedAt')).story_requested_at,
+    ).toBeUndefined();
   });
 });

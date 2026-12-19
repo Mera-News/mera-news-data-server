@@ -17,6 +17,11 @@ import {
   ClusterArticleLink,
   ClusterArticleLinkDocument,
 } from '@mera/models/models/cluster-article-link.model';
+import {
+  NewsArticle,
+  NewsArticleDocument,
+} from '@mera/models/models/news-article.model';
+import { storyKeepMaxAgeMs } from '@mera/shared';
 import { ArticleSearchService } from '../../shared-utilities/article-search/article-search.service';
 
 export interface LinkTopicToClusterResult {
@@ -41,6 +46,8 @@ export class LinkTopicToClusterService {
     private readonly topicArticleLinkModel: Model<TopicArticleLinkDocument>,
     @InjectModel(ClusterArticleLink.name)
     private readonly clusterArticleLinkModel: Model<ClusterArticleLinkDocument>,
+    @InjectModel(NewsArticle.name)
+    private readonly newsArticleModel: Model<NewsArticleDocument>,
     private readonly articleSearchService: ArticleSearchService,
   ) {}
 
@@ -123,6 +130,20 @@ export class LinkTopicToClusterService {
           },
         }));
         await this.topicArticleLinkModel.bulkWrite(articleLinkOps);
+      }
+
+      // A followed story asked for this text recently: keep what it matches past
+      // 48h. Every match, not only the new links, since the follow may be newer
+      // than the links.
+      const storyAt = topic.story_requested_at?.getTime();
+      if (
+        storyAt !== undefined &&
+        storyAt >= Date.now() - storyKeepMaxAgeMs()
+      ) {
+        await this.newsArticleModel.updateMany(
+          { _id: { $in: articleIds }, story_kept: { $ne: true } },
+          { $set: { story_kept: true } },
+        );
       }
 
       // Get clusters that contain these articles via ClusterArticleLink

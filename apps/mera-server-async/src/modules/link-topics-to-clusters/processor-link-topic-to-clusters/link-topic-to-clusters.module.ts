@@ -20,6 +20,10 @@ import {
   StateMachineLinkTopicsToClusters,
   StateMachineLinkTopicsToClustersSchema,
 } from '@mera/models/models/state-machine-link-topics-to-clusters.model';
+import {
+  NewsArticle,
+  NewsArticleSchema,
+} from '@mera/models/models/news-article.model';
 import { ArticleSearchModule } from '../../shared-utilities/article-search/article-search.module';
 import { LinkTopicToClusterService } from './link-topic-to-clusters.service';
 import { LinkTopicToClusterProcessor } from './link-topic-to-clusters.processor';
@@ -31,6 +35,7 @@ import { LinkTopicToClusterProcessor } from './link-topic-to-clusters.processor'
       { name: TopicClusterLink.name, schema: TopicClusterLinkSchema },
       { name: ClusterArticleLink.name, schema: ClusterArticleLinkSchema },
       { name: TopicArticleLink.name, schema: TopicArticleLinkSchema },
+      { name: NewsArticle.name, schema: NewsArticleSchema },
       {
         name: StateMachineLinkTopicsToClusters.name,
         schema: StateMachineLinkTopicsToClustersSchema,

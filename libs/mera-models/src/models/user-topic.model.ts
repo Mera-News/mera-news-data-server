@@ -59,6 +59,13 @@ export class UserTopic {
   @Prop({ type: Date, default: Date.now, index: true })
   lastRequestedAt!: Date;
 
+  // When a followed-story (strict) request last asked for this text, refreshed
+  // like `lastRequestedAt`. Like it, this says only that somebody followed the
+  // text recently, never who. The topic linker keeps the articles it links
+  // while this is within the story keep age (`storyKeepMaxAgeMs`).
+  @Prop({ type: Date, required: false })
+  story_requested_at?: Date;
+
   // A followed story's names (any one must appear in an article), derived by
   // an LLM from `news_topic_text` ALONE and written only when a strict request
   // asks for this text, never on a canonical row. Like everything here they
