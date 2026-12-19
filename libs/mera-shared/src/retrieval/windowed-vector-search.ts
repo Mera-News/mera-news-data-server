@@ -1,16 +1,16 @@
 import { readBool, type ConfigReader } from '../config/env-choice';
 
 /**
- * `VECTOR_SEARCH_CREATED_AT_FILTER`: `true` puts a topic search's time window
- * inside `$vectorSearch` as a `filter`. Only an index that declares
- * `createdAt` as a filter field accepts that, so it is off by default: an
- * older index rejects the whole search. Indexes this server creates declare
- * the field.
+ * `VECTOR_SEARCH_CREATED_AT_FILTER`: on (the default) puts a topic search's
+ * time window inside `$vectorSearch` as a `filter`, which every index this
+ * server creates declares. `false` is for an older index without `createdAt`
+ * as a filter field, which rejects the whole search; the search then ranks
+ * the whole corpus and costs about four times as much.
  */
 export const CREATED_AT_FILTER_KEY = 'VECTOR_SEARCH_CREATED_AT_FILTER';
 
 export function createdAtPrefilter(config: ConfigReader): boolean {
-  return readBool(config, CREATED_AT_FILTER_KEY, false);
+  return readBool(config, CREATED_AT_FILTER_KEY, true);
 }
 
 /**

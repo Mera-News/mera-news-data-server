@@ -63,6 +63,13 @@ describe('placeNameRegexSource', () => {
     );
   });
 
+  it('keeps a short all-capitals name case-sensitive under the i option', () => {
+    const re = new RegExp(placeNameRegexSource(['US', 'Ohio'])!, 'iu');
+    expect(re.test('US jobs report')).toBe(true);
+    expect(re.test('Join us tonight')).toBe(false);
+    expect(re.test('OHIO votes')).toBe(true);
+  });
+
   it('is null with no usable name', () => {
     expect(placeNameRegexSource([])).toBeNull();
     expect(placeNameRegexSource(['--'])).toBeNull();

@@ -2,6 +2,7 @@ import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
 import { GraphQLError } from 'graphql';
 import {
   SEARCH_INDEX_STATE,
+  TEXT_NOT_READY,
   VECTOR_NOT_READY,
   type SearchIndexState,
 } from '@mera/shared/health/search-index-state';
@@ -46,6 +47,7 @@ import type {
   UserGeoLanguageContext,
 } from '@mera/shared';
 import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
+import { TEXT_INDEX_NAME } from '@mera/models/search-index/retrieval-index';
 import {
   filterByMustMatch,
   groundNamesInText,
@@ -104,6 +106,7 @@ import {
 } from './story-gates';
 import {
   isPlaceOnlyFollow,
+  isShortCaps,
   placeNameMatcher,
   placeNameRegexSource,
 } from './place-names';
@@ -168,10 +171,10 @@ const MAX_COUNT_LOOKBACK_HOURS = 48;
 // A topic's matches are served newest first, at most this many: five pages of
 // the app's 40, and a cached answer of about 100 KB.
 const MAX_TOPIC_ENTRIES = 200;
+// The newest linked articles a warm read loads, before the gates filter them.
+const WARM_LINKED_READ_LIMIT = 3 * MAX_TOPIC_ENTRIES;
 // The place-name leg: at most this many articles naming the place, newest
-// first, read in at most this long. It reads the window through the
-// `createdAt` index and tests each article's English title and description,
-// so a rare name walks the whole window; the time limit bounds that walk.
+// first, each read in at most this long.
 const PLACE_NAME_MATCH_LIMIT = 200;
 const PLACE_NAME_QUERY_MS = 2_000;
 // Phase-3 bound: the Atlas `$vectorSearch` fan-out over cold topics. Despite the
@@ -987,12 +990,91 @@ export class ArticlesForTopicsService {
   /**
    * The place-name leg: every servable article since `since` whose English
    * title or description names one of `names`, whatever its vector score,
-   * newest first. The database pre-filters by a loose pattern over the
-   * `createdAt` index, read from a secondary when there is one; the exact
-   * check runs here. A failed or slow read gives no place-name matches, never
-   * a failed topic.
+   * newest first, at most `PLACE_NAME_MATCH_LIMIT`. Names are looked up as
+   * phrases in the text index; the exact check runs here. The text index
+   * folds case, so a short all-capitals name ("US") is read by a
+   * case-sensitive pattern instead, as is every name while the text index is
+   * not ready. A failed or slow read gives no place-name matches, never a
+   * failed topic.
    */
   private async placeNameMatches(
+    names: string[],
+    since: Date,
+  ): Promise<ArticleLean[]> {
+    if (names.length === 0) return [];
+    const textState = this.indexes ? await this.indexes.text() : null;
+    const textReady = !textState || !TEXT_NOT_READY.includes(textState);
+    const caps = names.filter((n) => isShortCaps(n.trim()));
+    const words = names.filter((n) => !isShortCaps(n.trim()));
+    const [searched, patterned] = await Promise.all([
+      textReady ? this.placeNamesBySearch(words, since) : [],
+      this.placeNamesByPattern(textReady ? caps : names, since),
+    ]);
+    const namesIt = placeNameMatcher(names);
+    return newestFirst(mergeById(searched, patterned))
+      .filter((r) => namesIt(articleMatchText(r)))
+      .slice(0, PLACE_NAME_MATCH_LIMIT);
+  }
+
+  /** Articles naming one of `names` as a phrase, from the text index. */
+  private async placeNamesBySearch(
+    names: string[],
+    since: Date,
+  ): Promise<ArticleLean[]> {
+    if (names.length === 0) return [];
+    try {
+      // `any[]`: mongoose's `PipelineStage` union does not model `$search`.
+      const pipeline: any[] = [
+        {
+          $search: {
+            index: TEXT_INDEX_NAME,
+            compound: {
+              // A phrase matches the name's words in order, whatever the
+              // separator: "Nieuw West" finds "Nieuw-West".
+              should: names.map((query) => ({
+                phrase: {
+                  query,
+                  path: [
+                    'title_en_internal_only',
+                    'description_en_internal_only',
+                  ],
+                },
+              })),
+              minimumShouldMatch: 1,
+              filter: [{ range: { path: 'createdAt', gte: since } }],
+            },
+            sort: { createdAt: -1 },
+          },
+        },
+        { $match: { ...SERVABLE_URL_SECURITY_FILTER } },
+        { $limit: PLACE_NAME_MATCH_LIMIT },
+        { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
+      ];
+      return await this.newsArticleModel
+        .aggregate<ArticleLean>(pipeline)
+        .read('secondaryPreferred')
+        .option({ maxTimeMS: PLACE_NAME_QUERY_MS })
+        .exec();
+    } catch (err) {
+      this.logPlaceNameReadFailed(err);
+      return [];
+    }
+  }
+
+  private logPlaceNameReadFailed(err: unknown) {
+    this.logger.warn(
+      `place-names: read failed (${(err as Error).message}); ` +
+        'the topic is served from its vector matches',
+    );
+  }
+
+  /**
+   * Articles naming one of `names`, by a pattern over the window's
+   * `createdAt` index: a rare name walks the whole window, so this is for
+   * short all-capitals names (common, so the limit stops the walk early) and
+   * for a deployment whose text index is not ready.
+   */
+  private async placeNamesByPattern(
     names: string[],
     since: Date,
   ): Promise<ArticleLean[]> {
@@ -1000,7 +1082,7 @@ export class ArticlesForTopicsService {
     if (!source) return [];
     const pattern = { $regex: source, $options: 'i' };
     try {
-      const rows = (await this.newsArticleModel
+      return (await this.newsArticleModel
         .find({
           createdAt: { $gte: since },
           ...SERVABLE_URL_SECURITY_FILTER,
@@ -1018,13 +1100,8 @@ export class ArticlesForTopicsService {
         .maxTimeMS(PLACE_NAME_QUERY_MS)
         .lean()
         .exec()) as unknown as ArticleLean[];
-      const namesIt = placeNameMatcher(names);
-      return rows.filter((r) => namesIt(articleMatchText(r)));
     } catch (err) {
-      this.logger.warn(
-        `place-names: read failed (${(err as Error).message}); ` +
-          'the topic is served from its vector matches',
-      );
+      this.logPlaceNameReadFailed(err);
       return [];
     }
   }
@@ -1969,6 +2046,11 @@ export class ArticlesForTopicsService {
         // was necessarily classified, so the exclusion has to be applied on read.
         ...SERVABLE_URL_SECURITY_FILTER,
       })
+      // Newest first in the database: a busy topic links about 1,000
+      // articles, and the gates below need only some spare rows past what
+      // is served.
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(WARM_LINKED_READ_LIMIT)
       .select(EXCLUDE_EMBEDDINGS)
       .lean()
       .exec()) as unknown as ArticleLean[];
@@ -2275,15 +2357,18 @@ export class ArticlesForTopicsService {
       { $limit: TOPIC_MATCH_BUDGET },
     ];
 
-    const vectorRows = await this.newsArticleModel
-      .aggregate<Record<string, unknown> & MatchedRow>(pipeline)
-      .exec();
-
-    // Articles naming the place join the vector matches, whatever their score.
-    const placeRows = (await this.placeNameMatches(
-      await this.placeNamesFor(place, places),
-      cutoffDate,
-    )) as unknown as (Record<string, unknown> & MatchedRow)[];
+    // Articles naming the place join the vector matches, whatever their
+    // score. Both reads run together; the place read never rejects.
+    const [vectorRows, placeArticles] = await Promise.all([
+      this.newsArticleModel
+        .aggregate<Record<string, unknown> & MatchedRow>(pipeline)
+        .exec(),
+      this.placeNamesFor(place, places).then((n) =>
+        this.placeNameMatches(n, cutoffDate),
+      ),
+    ]);
+    const placeRows = placeArticles as unknown as (Record<string, unknown> &
+      MatchedRow)[];
     const placeNamed = new Set(placeRows.map(idOf));
     const vectorIds = new Set(vectorRows.map(idOf));
     const nameOnly = new Set(

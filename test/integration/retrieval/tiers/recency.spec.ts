@@ -231,6 +231,8 @@ describe('topic matches, newest first, with place-name matches', () => {
     await article('Amsterdam marathon results', hoursAgo(30));
 
     expect(await resolve(text)).toEqual([named, unembedded, scored]);
+    // Read through the text index, not a pattern over the window.
+    expect(fake.searches).toEqual([['Amsterdam']]);
   });
 
   it('a place-only follow keeps every article naming the place, even under the floor and judged off subject', async () => {
@@ -293,7 +295,60 @@ describe('topic matches, newest first, with place-name matches', () => {
     expect(await resolve(text, true)).toEqual([trial]);
   });
 
-  it('searches wide with no window inside the vector search unless told the index has one', async () => {
+  it('a failed place-name read still serves the topic from its vector matches', async () => {
+    const text = 'Amsterdam housing news';
+    await seedTopic(api.connection, text, {
+      place_terms: ['Amsterdam'],
+      place_regions: ['North Holland'],
+      place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+    });
+    const scored = await article(
+      'Amsterdam rent cap extended',
+      hoursAgo(5),
+      vectorWithScore(text, 0.9),
+    );
+    await article('Amsterdam tram line 26 delayed', hoursAgo(2));
+    fake.searchError = new Error('operation exceeded time limit');
+
+    try {
+      expect(await resolve(text)).toEqual([scored]);
+    } finally {
+      fake.searchError = undefined;
+    }
+  });
+
+  it('finds a short all-capitals place term behind many newer lowercase words', async () => {
+    const text = 'US trade tariffs';
+    await seedTopic(api.connection, text, {
+      place_terms: ['US'],
+      place_regions: [],
+      place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+    });
+    const named = await article('US tariffs rise on steel', hoursAgo(20));
+    await api.connection.collection('news-article').insertMany(
+      Array.from({ length: 250 }, (_, i) => {
+        const at = hoursAgo(1 + i * 0.05);
+        const title = `Join us for the weekend market ${i}`;
+        return {
+          title,
+          title_en_internal_only: title,
+          description_en_internal_only: title,
+          article_url: `https://example.test/us-pronoun/${i}`,
+          publicationSourceId: source._id,
+          type: 'rss-feed',
+          language_code: 'en',
+          geo_tags: [],
+          pubDate: at,
+          createdAt: at,
+          updatedAt: at,
+        };
+      }),
+    );
+
+    expect(await resolve(text)).toEqual([named]);
+  });
+
+  it('keeps the window inside the vector search by default', async () => {
     const text = 'Utrecht cycling lanes';
     await article(
       'Utrecht cycling lanes widen',
@@ -304,8 +359,8 @@ describe('topic matches, newest first, with place-name matches', () => {
     await resolve(text);
 
     const call = fake.calls.at(-1)!;
-    expect(call.filter).toBeUndefined();
-    expect(call.limit).toBe(2000);
-    expect(call.numCandidates).toBe(4000);
+    expect(call.filter).toEqual({ createdAt: { $gte: expect.any(Date) } });
+    expect(call.limit).toBe(1000);
+    expect(call.numCandidates).toBe(2000);
   });
 });

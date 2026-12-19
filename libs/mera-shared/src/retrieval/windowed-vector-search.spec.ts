@@ -39,14 +39,14 @@ describe('windowedVectorStages', () => {
 });
 
 describe('createdAtPrefilter', () => {
-  it('is off unless set to true', () => {
-    expect(createdAtPrefilter(env({}))).toBe(false);
+  it('is on unless set to false', () => {
+    expect(createdAtPrefilter(env({}))).toBe(true);
     expect(
       createdAtPrefilter(env({ VECTOR_SEARCH_CREATED_AT_FILTER: '' })),
-    ).toBe(false);
-    expect(
-      createdAtPrefilter(env({ VECTOR_SEARCH_CREATED_AT_FILTER: 'true' })),
     ).toBe(true);
+    expect(
+      createdAtPrefilter(env({ VECTOR_SEARCH_CREATED_AT_FILTER: 'false' })),
+    ).toBe(false);
     expect(() =>
       createdAtPrefilter(env({ VECTOR_SEARCH_CREATED_AT_FILTER: 'yes' })),
     ).toThrow();

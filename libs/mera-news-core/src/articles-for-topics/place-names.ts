@@ -33,8 +33,8 @@ const BEFORE = '(?<![\\p{L}\\p{N}])';
 const AFTER = '(?![\\p{L}\\p{N}])';
 
 /** A short all-capitals spelling ("EU", "NYC") matches only in capitals. */
-const isShortCaps = (name: string) =>
-  name.length <= 3 && name === name.toUpperCase();
+export const isShortCaps = (name: string) =>
+  name.length <= 3 && /\p{Lu}/u.test(name) && name === name.toUpperCase();
 
 const wordsOf = (name: string) =>
   foldText(name.normalize('NFC').trim())
@@ -115,13 +115,17 @@ const LETTER_CLASSES: Map<string, string> = (() => {
 export function placeNameRegexSource(names: readonly string[]): string | null {
   const alternatives = names
     .map((name) =>
-      wordsOf(name)
-        .map((word) =>
-          [...word]
-            .map((c) => LETTER_CLASSES.get(c) ?? escapeRegExp(c))
-            .join(''),
-        )
-        .join('[\\s\\-‐-―−]*'),
+      // Case-sensitive inside the `i` option, as the matcher takes it, so
+      // "us" never fills the read's limit ahead of "US".
+      isShortCaps(name.trim())
+        ? `(?-i:${escapeRegExp(name.trim())})`
+        : wordsOf(name)
+            .map((word) =>
+              [...word]
+                .map((c) => LETTER_CLASSES.get(c) ?? escapeRegExp(c))
+                .join(''),
+            )
+            .join('[\\s\\-‐-―−]*'),
     )
     .filter((a) => a.length > 0);
   if (alternatives.length === 0) return null;
