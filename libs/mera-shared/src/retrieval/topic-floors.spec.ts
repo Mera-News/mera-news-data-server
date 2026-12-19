@@ -14,10 +14,10 @@ describe('topicFloors', () => {
     expect(topicFloors(config({}))).toEqual({
       story: 0.78,
       storyWords: 0.74,
-      topic: 0.77,
+      topic: 0.78,
       search: 0.74,
     });
-    expect(topicFloors(config({ VECTOR_MIN_SCORE: '0.8' })).topic).toBe(0.79);
+    expect(topicFloors(config({ VECTOR_MIN_SCORE: '0.8' })).topic).toBe(0.8);
   });
 
   it('uses the base for every kind on another model', () => {

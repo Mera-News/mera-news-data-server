@@ -113,11 +113,11 @@ describe('score floors per kind of topic (base 0.78)', () => {
       story_gates_version: STORY_GATES_VERSION,
     });
 
-  it('a fact topic keeps matches from 0.77 up', async () => {
+  it('a fact topic keeps matches from the base, 0.78, up', async () => {
     const text = 'Dutch housing prices';
     const high = await article('Rents climb again', 1, text, 0.8);
-    const edge = await article('Mortgage rules change', 2, text, 0.775);
-    await article('Weather around Europe', 3, text, 0.765);
+    const edge = await article('Mortgage rules change', 2, text, 0.785);
+    await article('Weather around Europe', 3, text, 0.775);
 
     expect(await resolve(text)).toEqual([high, edge]);
   });
