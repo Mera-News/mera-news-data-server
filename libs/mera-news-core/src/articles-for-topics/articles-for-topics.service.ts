@@ -37,10 +37,13 @@ import {
   TopicArticleLinkDocument,
 } from '@mera/models/models/topic-article-link.model';
 import { orderRelatedArticles, storyKeepMaxAgeMs } from '@mera/shared';
+import { isCalibratedEmbedding } from '@mera/shared/embedding-provider/embedding-config';
 import {
-  isCalibratedEmbedding,
-  vectorMinScore,
-} from '@mera/shared/embedding-provider/embedding-config';
+  distinctiveWords,
+  keepsMatch,
+  topicFloors,
+  type TopicFloors,
+} from '@mera/shared/retrieval/topic-floors';
 import type {
   RelatedSortable,
   RelatedSortMode,
@@ -49,7 +52,9 @@ import type {
 import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
 import { TEXT_INDEX_NAME } from '@mera/models/search-index/retrieval-index';
 import {
+  buildHaystack,
   filterByMustMatch,
+  filterByNameWords,
   groundNamesInText,
   type ArticleMatchText,
 } from '@mera/shared/retrieval/must-match';
@@ -278,6 +283,12 @@ type PlaceAnchor = {
   regions: string[];
   /** No stored anchor yet: generation runs in the background, this answer is unfiltered. */
   pending: boolean;
+  /**
+   * The country the topic is about, from its stored place: an article must
+   * name it or come from a publisher there (`placeStanding`). Null means no
+   * country filter.
+   */
+  country?: StoryPlace | null;
 };
 
 const NO_PLACE: PlaceAnchor = { terms: [], regions: [], pending: false };
@@ -576,6 +587,7 @@ export class ArticlesForTopicsService {
   // One WARN per process when strict topics are served without a generator.
   private storyNamesUnconfiguredWarned = false;
   private placeGenerationsInFlight = 0;
+  private countryGenerationsInFlight = 0;
   // Threshold above which a topic-resolution is logged in full. Env-tunable so
   // the bar can be moved on a live service without a deploy.
   private readonly slowResolveLogMs: number;
@@ -585,7 +597,8 @@ export class ArticlesForTopicsService {
   private readonly emptyCacheTtlMs: number;
   // False off the tuned embedding model, where scores are not comparable.
   private readonly scoresCalibrated: boolean;
-  private readonly minScore: number;
+  // Score floors per kind of topic, counted from VECTOR_MIN_SCORE.
+  private readonly floors: TopicFloors;
   // VECTOR_SEARCH_CREATED_AT_FILTER: the window inside the vector search.
   private readonly createdAtPrefilter: boolean;
 
@@ -617,7 +630,7 @@ export class ArticlesForTopicsService {
     private readonly indexes?: SearchIndexState | null,
   ) {
     this.scoresCalibrated = isCalibratedEmbedding(this.configService);
-    this.minScore = vectorMinScore(this.configService);
+    this.floors = topicFloors(this.configService);
     this.createdAtPrefilter = createdAtPrefilter(this.configService);
     this.jinaQueryBatch =
       Number(
@@ -794,6 +807,45 @@ export class ArticlesForTopicsService {
     topicText: string,
     row: StoredTopicRow | null,
   ): PlaceAnchor {
+    const anchor = this.resolvePlaceTerms(topicText, row);
+    return { ...anchor, country: this.resolveTopicCountry(topicText, row) };
+  }
+
+  /**
+   * A topic's country from the stored place every topic text can carry (the
+   * one followed stories use), else generated in the background: until then
+   * the topic has no country filter. Only a country-level place filters;
+   * cities and regions go through the place terms.
+   */
+  private resolveTopicCountry(
+    topicText: string,
+    row: StoredTopicRow | null,
+  ): StoryPlace | null {
+    if (row && (row.story_gates_version ?? 0) >= STORY_GATES_VERSION) {
+      const place = cleanStoryPlace(row.story_place);
+      return place?.level === 'country' && place.code ? place : null;
+    }
+    if (!row || topicText.startsWith('cat:')) return null;
+    if (this.countryGenerationsInFlight >= PLACE_GENERATION_CONCURRENCY) {
+      return null;
+    }
+    this.countryGenerationsInFlight++;
+    void this.resolveStoryGates(topicText, null)
+      .then(async (g) => {
+        if (g !== 'failed' && g.generated) {
+          await this.persistStoryGates(topicText, g.place);
+        }
+      })
+      .finally(() => {
+        this.countryGenerationsInFlight--;
+      });
+    return null;
+  }
+
+  private resolvePlaceTerms(
+    topicText: string,
+    row: StoredTopicRow | null,
+  ): PlaceAnchor {
     if (
       row &&
       Array.isArray(row.place_terms) &&
@@ -950,15 +1002,78 @@ export class ArticlesForTopicsService {
   ): Promise<T[]> {
     if (!places) return items;
     const anchor = await places;
-    if (anchor.terms.length === 0) return items;
-    return this.applyStoryNames(
-      seam,
-      topicText,
-      items,
-      getText,
-      [...anchor.terms, ...anchor.regions],
-      'place-anchor',
-      keep,
+    const named =
+      anchor.terms.length === 0
+        ? items
+        : this.applyStoryNames(
+            seam,
+            topicText,
+            items,
+            getText,
+            [...anchor.terms, ...anchor.regions],
+            'place-anchor',
+            keep,
+          );
+    return anchor.country
+      ? this.applyTopicCountry(seam, anchor.country, named, keep)
+      : named;
+  }
+
+  /**
+   * Keeps the articles in the topic's country: a matching place tag, the
+   * text naming it, or an untagged article from a publisher there. "Dutch
+   * housing" then drops a Belgian or German report the vector search found.
+   */
+  private async applyTopicCountry<T extends MatchedRow>(
+    seam: 'warm' | 'cold',
+    country: StoryPlace,
+    items: T[],
+    keep?: Set<string>,
+  ): Promise<T[]> {
+    if (items.length === 0) return items;
+    const rows = items as unknown as StoryGateRow[];
+    const countries = await this.publisherCountries(rows);
+    const standings = placeStandings(
+      country,
+      rows.map((r) => ({
+        geoTags: r.geo_tags ?? [],
+        text: articleMatchText(r),
+        publisherCountry:
+          countries.get(r.publicationSourceId?.toString() ?? '') ?? null,
+      })),
+    );
+    const kept = items.filter(
+      (item, i) => standings[i] === 'in' || keep?.has(idOf(item)),
+    );
+    if (kept.length < items.length) {
+      this.logger.log(
+        `topic-country (${seam}): kept=${kept.length} ` +
+          `removed=${items.length - kept.length}`,
+      );
+    }
+    return kept;
+  }
+
+  /**
+   * The vector matches that clear their kind's floor (see topic-floors): a
+   * followed story keeps a match in its word band only when the article
+   * holds two of the story's distinctive words.
+   */
+  private clearFloor<T>(
+    topicText: string,
+    strict: boolean,
+    rows: T[],
+    scoreOf: (row: T) => number,
+  ): T[] {
+    const words = strict ? distinctiveWords(topicText) : [];
+    return rows.filter((r) =>
+      keepsMatch(scoreOf(r), strict, this.floors, words, () =>
+        buildHaystack(
+          articleMatchText(
+            r as unknown as Parameters<typeof articleMatchText>[0],
+          ),
+        ),
+      ),
     );
   }
 
@@ -973,7 +1088,9 @@ export class ArticlesForTopicsService {
     keep?: Set<string>,
   ): T[] {
     if (names.length === 0) return items;
-    const named = new Set(filterByMustMatch(names, items, getText).kept);
+    const filter =
+      kind === 'must-match' ? filterByNameWords : filterByMustMatch;
+    const named = new Set(filter(names, items, getText).kept);
     const kept = items.filter((i) => named.has(i) || keep?.has(idOf(i)));
     const removed = items.length - kept.length;
     if (removed > 0) {
@@ -1365,14 +1482,14 @@ export class ArticlesForTopicsService {
    * so answers filtered by older names (or by nothing) are never served after
    * a bump, and its window in hours, since it answers more than the loose key. The
    * loose key carries the place-terms prompt version for the same reason.
-   * Both carry `n1`, the newest-first order, so no answer cached in the old
-   * order is served.
+   * Both carry `n2`, the newest-first order with the per-kind score floors,
+   * so no answer cached under older rules is served.
    */
   private buildCacheKey(topicText: string, strict = false): string {
     const hash = createHash('sha256').update(topicText).digest('hex');
     return strict
-      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:n1:${hash}`
-      : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n1:${hash}`;
+      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:n2:${hash}`
+      : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n2:${hash}`;
   }
 
   /** TTL for a populated answer: short while the place anchor is still pending. */
@@ -2048,13 +2165,13 @@ export class ArticlesForTopicsService {
   ): Promise<CachedArticleEntry[] | null> {
     const cutoffDate = cutoffFor(strict);
 
-    // The page is ordered newest first, so the link's `confidence` (the
-    // linker's vector score) is not read.
+    // The page is ordered newest first; the link's `confidence` (the
+    // linker's vector score) only decides whether the match clears its floor.
     const topicLinks = (await this.topicArticleLinkModel
       .find({ topicId })
-      .select('articleId')
+      .select('articleId confidence')
       .lean()
-      .exec()) as Array<{ articleId: Types.ObjectId }>;
+      .exec()) as Array<{ articleId: Types.ObjectId; confidence?: number }>;
 
     if (topicLinks.length === 0) return null;
 
@@ -2087,6 +2204,15 @@ export class ArticlesForTopicsService {
     // Cold fallthrough is decided on the UNFILTERED set: "no links" and "every
     // link stale" still mean the topic has no warm answer.
     if (allLinkedArticles.length === 0) return null;
+    const linkScore = new Map(
+      topicLinks.map((l) => [l.articleId.toString(), l.confidence ?? 0]),
+    );
+    const clearedLinks = this.clearFloor(
+      topicText,
+      strict,
+      allLinkedArticles,
+      (a) => linkScore.get(idOf(a)) ?? 0,
+    );
 
     let storyNames: string[] = [];
     if (names) {
@@ -2114,11 +2240,11 @@ export class ArticlesForTopicsService {
       cutoffDate,
     );
     const placeNamed = new Set(placeRows.map(idOf));
-    const linkedIds = new Set(allLinkedArticles.map(idOf));
+    const linkedIds = new Set(clearedLinks.map(idOf));
     const nameOnly = new Set(
       [...placeNamed].filter((id) => !linkedIds.has(id)),
     );
-    let linkedArticles = newestFirst(mergeById(allLinkedArticles, placeRows));
+    let linkedArticles = newestFirst(mergeById(clearedLinks, placeRows));
 
     if (names) {
       linkedArticles = this.applyStoryNames(
@@ -2372,7 +2498,7 @@ export class ArticlesForTopicsService {
       ...windowedVectorStages({
         queryVector: queryEmbedding,
         since: cutoffDate,
-        minScore: this.minScore,
+        minScore: this.floors.search,
         prefilter: this.createdAtPrefilter,
       }),
       // POST-ANN, not a $vectorSearch `filter`: `url_security_state` is not
@@ -2388,7 +2514,7 @@ export class ArticlesForTopicsService {
 
     // Articles naming the place join the vector matches, whatever their
     // score. Both reads run together; the place read never rejects.
-    const [vectorRows, placeArticles] = await Promise.all([
+    const [searchRows, placeArticles] = await Promise.all([
       this.newsArticleModel
         .aggregate<Record<string, unknown> & MatchedRow>(pipeline)
         .exec(),
@@ -2396,6 +2522,9 @@ export class ArticlesForTopicsService {
         this.placeNameMatches(n, cutoffDate),
       ),
     ]);
+    const vectorRows = this.clearFloor(topicText, strict, searchRows, (r) =>
+      typeof r.score === 'number' ? r.score : 0,
+    );
     const placeRows = placeArticles as unknown as (Record<string, unknown> &
       MatchedRow)[];
     const placeNamed = new Set(placeRows.map(idOf));

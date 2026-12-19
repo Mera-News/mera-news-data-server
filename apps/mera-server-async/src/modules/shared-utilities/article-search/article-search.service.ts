@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
-import { vectorMinScore } from '@mera/shared/embedding-provider/embedding-config';
+import { topicFloors } from '@mera/shared/retrieval/topic-floors';
 import {
   createdAtPrefilter,
   windowedVectorStages,
@@ -29,7 +29,8 @@ export class ArticleSearchService {
     private newsArticleModel: Model<NewsArticleDocument>,
     config: ConfigService,
   ) {
-    this.minScore = vectorMinScore(config);
+    // The lowest floor any topic kind serves; serving applies each kind's own.
+    this.minScore = topicFloors(config).search;
     this.prefilter = createdAtPrefilter(config);
   }
 

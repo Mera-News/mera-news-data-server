@@ -411,7 +411,7 @@ The settings this guide uses:
 | `EMBEDDING_MODEL` | with `openai-compatible` | | all | The model name the server knows. |
 | `EMBEDDING_API_KEY` | no | | all | Sent as a bearer token when set. |
 | `EMBEDDING_DIMS` | no | `768` | all | The vector size your model makes. |
-| `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. |
+| `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. With Jina, a topic keeps matches 0.01 lower, and a followed story 0.04 lower when the article holds two of the story's words. |
 | `VECTOR_SEARCH_CREATED_AT_FILTER` | no | `true` | worker, news API | Keeps a topic search's time window inside the vector search. Set `false` only for an older vector index without `createdAt` as a filter field; the worker and [the manual route](#create-the-indexes-by-hand) create it with one. |
 | `TRANSLATION_PROVIDER` | no | `gemini` | worker | `gemini` or `none`. (`routed` is an advanced mode not covered here; `fake` is for tests.) |
 | `GEMINI_API_KEY` | with `gemini` | | worker | Your Gemini key. |

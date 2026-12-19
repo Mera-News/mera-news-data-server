@@ -1,0 +1,127 @@
+import { type ConfigReader } from '../config/env-choice';
+import {
+  isCalibratedEmbedding,
+  vectorMinScore,
+} from '../embedding-provider/embedding-config';
+
+/**
+ * Score floors for topic and followed-story matches, all counted from
+ * `VECTOR_MIN_SCORE` (the base, 0.78 by default).
+ *
+ * On the calibrated model, measured against labelled matches:
+ * - a followed story keeps a match at the base or above, or down to
+ *   `base - 0.04` when the article holds at least two of the story's
+ *   distinctive words (the same relevant matches as a flat `base - 0.02`,
+ *   with half the off-story ones);
+ * - any other topic keeps a match at `base - 0.01`; a word rule did not help
+ *   there.
+ * The search reaches down to the lowest floor. On any other model the offsets
+ * mean nothing, so every floor is the base and no word rule applies.
+ */
+export interface TopicFloors {
+  /** A followed story's match at or above this is kept. */
+  story: number;
+  /** A followed story's match at or above this is kept when it names the story. */
+  storyWords: number;
+  /** Any other topic's floor. */
+  topic: number;
+  /** The vector search floor: the lowest of the three. */
+  search: number;
+}
+
+export const STORY_WORDS_OFFSET = 0.04;
+export const TOPIC_OFFSET = 0.01;
+/** Distinctive topic words an article needs in the story's word band. */
+export const STORY_WORDS_REQUIRED = 2;
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
+export function topicFloors(config: ConfigReader): TopicFloors {
+  const base = vectorMinScore(config);
+  if (!isCalibratedEmbedding(config)) {
+    return { story: base, storyWords: base, topic: base, search: base };
+  }
+  const storyWords = round(base - STORY_WORDS_OFFSET);
+  const topic = round(base - TOPIC_OFFSET);
+  return {
+    story: base,
+    storyWords,
+    topic,
+    search: Math.min(storyWords, topic),
+  };
+}
+
+/**
+ * Words too common in news to show an article is about a topic. Distinctive
+ * words are the topic's other words of four letters or more.
+ */
+const GENERIC_WORDS = new Set(
+  (
+    'news update updates latest case about into over from with laws bill ' +
+    'files file report reports rule rules market trends crisis events wave ' +
+    'attacks options policy system network'
+  ).split(' '),
+);
+
+/**
+ * Also not enough on their own to show an article names a story: words that
+ * many unrelated reports share.
+ */
+const NAME_GENERIC_WORDS = new Set(
+  'party summit protest protests india indian netherlands dutch amsterdam'.split(
+    ' ',
+  ),
+);
+
+const WORD = /[\p{L}\p{N}]+/gu;
+
+/** Whether one word of a story's name is enough to show an article names it. */
+export function isDistinctiveNameWord(word: string): boolean {
+  const w = word.normalize('NFC').toLowerCase();
+  return distinctiveWords(w).length === 1 && !NAME_GENERIC_WORDS.has(w);
+}
+
+/** The topic's distinctive words, lowercased, each once. */
+export function distinctiveWords(text: string): string[] {
+  const words = text.normalize('NFC').toLowerCase().match(WORD) ?? [];
+  return [
+    ...new Set(
+      words.filter(
+        (w) => w.length >= 4 && !GENERIC_WORDS.has(w) && !/^\d+$/.test(w),
+      ),
+    ),
+  ];
+}
+
+/**
+ * How many of `words` start a word in the lowercased `haystack` ("elect"
+ * counts in "elections"; a prefix inside a word does not).
+ */
+export function wordHits(words: readonly string[], haystack: string): number {
+  const text = haystack.normalize('NFC').toLowerCase();
+  let hits = 0;
+  for (const w of words) {
+    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, 'u').test(text)) hits++;
+  }
+  return hits;
+}
+
+/**
+ * Whether a vector match with `score` stays. A followed story below its
+ * floor is kept in the word band when `haystack` holds enough of `words`.
+ */
+export function keepsMatch(
+  score: number,
+  strict: boolean,
+  floors: TopicFloors,
+  words: readonly string[],
+  haystack: () => string,
+): boolean {
+  if (!strict) return score >= floors.topic;
+  if (score >= floors.story) return true;
+  if (score < floors.storyWords || floors.storyWords >= floors.story) {
+    return false;
+  }
+  return wordHits(words, haystack()) >= STORY_WORDS_REQUIRED;
+}
