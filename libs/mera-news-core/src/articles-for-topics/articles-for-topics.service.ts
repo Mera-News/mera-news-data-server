@@ -52,6 +52,11 @@ import {
   type ArticleMatchText,
 } from '@mera/shared/retrieval/must-match';
 import {
+  TOPIC_MATCH_BUDGET,
+  createdAtPrefilter,
+  windowedVectorStages,
+} from '@mera/shared/retrieval/windowed-vector-search';
+import {
   PLACE_TERMS_PROMPT_VERSION,
   STORY_NAMES_GENERATOR,
   STORY_NAMES_PROMPT_VERSION,
@@ -97,6 +102,11 @@ import {
   normalizeStoryText,
   placeStandings,
 } from './story-gates';
+import {
+  isPlaceOnlyFollow,
+  placeNameMatcher,
+  placeNameRegexSource,
+} from './place-names';
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 // A populated topic answer lives an hour: links refresh once an hour (the `:20`
@@ -155,8 +165,15 @@ const DEFAULT_SLOW_RESOLVE_LOG_MS = 5_000;
  * last month.
  */
 const MAX_COUNT_LOOKBACK_HOURS = 48;
-const NUM_CANDIDATES = 200;
-const VECTOR_SEARCH_LIMIT = 100;
+// A topic's matches are served newest first, at most this many: five pages of
+// the app's 40, and a cached answer of about 100 KB.
+const MAX_TOPIC_ENTRIES = 200;
+// The place-name leg: at most this many articles naming the place, newest
+// first, read in at most this long. It reads the window through the
+// `createdAt` index and tests each article's English title and description,
+// so a rare name walks the whole window; the time limit bounds that walk.
+const PLACE_NAME_MATCH_LIMIT = 200;
+const PLACE_NAME_QUERY_MS = 2_000;
 // Phase-3 bound: the Atlas `$vectorSearch` fan-out over cold topics. Despite the
 // name it replaced (`EMBEDDING_CONCURRENCY`), this bounds NO embedding — phase 2
 // embeds through a SEQUENTIAL chunk loop bounded by `JINA_QUERY_BATCH`, and this
@@ -318,6 +335,32 @@ const placeMatchText = (
     [t.city, t.region].filter((n): n is string => !!n),
   ),
 });
+
+type MatchedRow = { _id: unknown; createdAt?: unknown };
+
+const idOf = (row: { _id: unknown }) => String(row._id);
+
+/**
+ * Newest first, then the larger id. The order must be total: the cursor is
+ * resolved by position, so ties left to chance would skip or repeat articles
+ * across a cache expiry.
+ */
+function newestFirst<T extends MatchedRow>(rows: T[]): T[] {
+  const at = (r: T) => new Date(r.createdAt as Date).getTime() || 0;
+  return [...rows].sort((a, b) => {
+    const byAge = at(b) - at(a);
+    if (byAge !== 0) return byAge;
+    const ia = idOf(a);
+    const ib = idOf(b);
+    return ia < ib ? 1 : ia > ib ? -1 : 0;
+  });
+}
+
+/** `first`, then the rows of `second` it does not hold. */
+function mergeById<T extends MatchedRow>(first: T[], second: T[]): T[] {
+  const seen = new Set(first.map(idOf));
+  return [...first, ...second.filter((r) => !seen.has(idOf(r)))];
+}
 
 /**
  * A place's region joins the anchor only when its best `places` match is at
@@ -543,6 +586,8 @@ export class ArticlesForTopicsService {
   // False off the tuned embedding model, where scores are not comparable.
   private readonly scoresCalibrated: boolean;
   private readonly minScore: number;
+  // VECTOR_SEARCH_CREATED_AT_FILTER: the window inside the vector search.
+  private readonly createdAtPrefilter: boolean;
 
   constructor(
     @InjectModel(NewsArticle.name)
@@ -573,6 +618,7 @@ export class ArticlesForTopicsService {
   ) {
     this.scoresCalibrated = isCalibratedEmbedding(this.configService);
     this.minScore = vectorMinScore(this.configService);
+    this.createdAtPrefilter = createdAtPrefilter(this.configService);
     this.jinaQueryBatch =
       Number(
         this.configService.get<string | number>(
@@ -890,13 +936,17 @@ export class ArticlesForTopicsService {
     }
   }
 
-  /** Filters a loose topic by its anchor; no stored anchor means unfiltered. */
-  private async applyPlaceAnchor<T>(
+  /**
+   * Filters a loose topic by its anchor; no stored anchor means unfiltered.
+   * `keep` (the place-name matches, which already name a term) always stays.
+   */
+  private async applyPlaceAnchor<T extends MatchedRow>(
     seam: 'warm' | 'cold',
     topicText: string,
     items: T[],
     getText: (item: T) => ArticleMatchText,
     places: Promise<PlaceAnchor> | null,
+    keep?: Set<string>,
   ): Promise<T[]> {
     if (!places) return items;
     const anchor = await places;
@@ -908,26 +958,87 @@ export class ArticlesForTopicsService {
       getText,
       [...anchor.terms, ...anchor.regions],
       'place-anchor',
+      keep,
     );
   }
 
-  /** Keep only articles naming the story; no names means no filter. */
-  private applyStoryNames<T>(
+  /** Keep only articles naming the story, or in `keep`; no names means no filter. */
+  private applyStoryNames<T extends MatchedRow>(
     seam: 'warm' | 'cold',
     topicText: string,
     items: T[],
     getText: (item: T) => ArticleMatchText,
     names: string[],
     kind: 'must-match' | 'place-anchor' = 'must-match',
+    keep?: Set<string>,
   ): T[] {
     if (names.length === 0) return items;
-    const { kept, removed } = filterByMustMatch(names, items, getText);
+    const named = new Set(filterByMustMatch(names, items, getText).kept);
+    const kept = items.filter((i) => named.has(i) || keep?.has(idOf(i)));
+    const removed = items.length - kept.length;
     if (removed > 0) {
       this.logger.log(
         `${kind} (${seam}): kept=${kept.length} removed=${removed}`,
       );
     }
     return kept;
+  }
+
+  /**
+   * The place-name leg: every servable article since `since` whose English
+   * title or description names one of `names`, whatever its vector score,
+   * newest first. The database pre-filters by a loose pattern over the
+   * `createdAt` index, read from a secondary when there is one; the exact
+   * check runs here. A failed or slow read gives no place-name matches, never
+   * a failed topic.
+   */
+  private async placeNameMatches(
+    names: string[],
+    since: Date,
+  ): Promise<ArticleLean[]> {
+    const source = placeNameRegexSource(names);
+    if (!source) return [];
+    const pattern = { $regex: source, $options: 'i' };
+    try {
+      const rows = (await this.newsArticleModel
+        .find({
+          createdAt: { $gte: since },
+          ...SERVABLE_URL_SECURITY_FILTER,
+          $or: [
+            { title_en: pattern },
+            { title_en_internal_only: pattern },
+            { description_en: pattern },
+            { description_en_internal_only: pattern },
+          ],
+        })
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(PLACE_NAME_MATCH_LIMIT)
+        .select(EXCLUDE_EMBEDDINGS)
+        .read('secondaryPreferred')
+        .maxTimeMS(PLACE_NAME_QUERY_MS)
+        .lean()
+        .exec()) as unknown as ArticleLean[];
+      const namesIt = placeNameMatcher(names);
+      return rows.filter((r) => namesIt(articleMatchText(r)));
+    } catch (err) {
+      this.logger.warn(
+        `place-names: read failed (${(err as Error).message}); ` +
+          'the topic is served from its vector matches',
+      );
+      return [];
+    }
+  }
+
+  /**
+   * The names an article may match by name alone: a followed story's other
+   * spellings of its place, or a loose topic's place terms.
+   */
+  private async placeNamesFor(
+    place: StoryPlace | null | undefined,
+    places: Promise<PlaceAnchor> | null,
+  ): Promise<string[]> {
+    if (place) return place.level === 'anywhere' ? [] : place.names;
+    return places ? (await places).terms : [];
   }
 
   /**
@@ -1010,6 +1121,9 @@ export class ArticlesForTopicsService {
     topicText: string,
     items: T[],
     place: StoryPlace | null,
+    // Ids found by the place-name leg, and those of them no vector search found.
+    placeNamed: Set<string> = new Set(),
+    nameOnly: Set<string> = new Set(),
   ): Promise<T[]> {
     if (items.length === 0) return items;
     const rows = items as unknown as StoryGateRow[];
@@ -1031,12 +1145,23 @@ export class ArticlesForTopicsService {
       );
     }
 
-    const candidates = rows.filter((_, i) => standings[i] !== 'out');
+    // A follow that is only its place keeps every article naming it: the
+    // subject check cannot judge a place, and the place gate must not veto
+    // the place's own name.
+    const placeOnly = isPlaceOnlyFollow(topicText, place);
+    const forced = rows.map((r) => placeOnly && placeNamed.has(idOf(r)));
+    const candidates = rows.filter(
+      (_, i) => standings[i] !== 'out' && !forced[i],
+    );
     const verdicts = await this.storyVerdicts(topicText, place, candidates);
     const kept = items.filter((_, i) => {
+      if (forced[i]) return true;
       if (standings[i] === 'out') return false;
-      const v = verdicts.get(rows[i]._id.toString());
+      const id = rows[i]._id.toString();
+      const v = verdicts.get(id);
       if (standings[i] === 'ask' && v?.p !== true) return false;
+      // Found by its place's name alone: a slow or failed check never admits it.
+      if (nameOnly.has(id)) return v?.a === true;
       return v?.a !== false;
     });
     if (kept.length < items.length) {
@@ -1165,12 +1290,14 @@ export class ArticlesForTopicsService {
    * so answers filtered by older names (or by nothing) are never served after
    * a bump, and its 48h window, since it answers more than the loose key. The
    * loose key carries the place-terms prompt version for the same reason.
+   * Both carry `n1`, the newest-first order, so no answer cached in the old
+   * order is served.
    */
   private buildCacheKey(topicText: string, strict = false): string {
     const hash = createHash('sha256').update(topicText).digest('hex');
     return strict
-      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w48:${hash}`
-      : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:${hash}`;
+      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w48:n1:${hash}`
+      : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n1:${hash}`;
   }
 
   /** TTL for a populated answer: short while the place anchor is still pending. */
@@ -1815,22 +1942,15 @@ export class ArticlesForTopicsService {
   ): Promise<CachedArticleEntry[] | null> {
     const cutoffDate = cutoffFor(strict);
 
-    // `confidence` is the article-level $vectorSearch score the async linker
-    // recorded when it wrote the link — the same quantity the cold path calls
-    // `score`, on the same embedding space. Selected so the page can be ordered
-    // by match quality; deliberately NOT surfaced (see the entry build below).
+    // The page is ordered newest first, so the link's `confidence` (the
+    // linker's vector score) is not read.
     const topicLinks = (await this.topicArticleLinkModel
       .find({ topicId })
-      .select('articleId confidence')
+      .select('articleId')
       .lean()
-      .exec()) as Array<{ articleId: Types.ObjectId; confidence?: number }>;
+      .exec()) as Array<{ articleId: Types.ObjectId }>;
 
     if (topicLinks.length === 0) return null;
-
-    const confidenceByArticle = new Map<string, number>();
-    for (const link of topicLinks) {
-      confidenceByArticle.set(link.articleId.toString(), link.confidence ?? 0);
-    }
 
     // Ingest mints an article's `_id` at most a second before its `createdAt`,
     // so an id older than the cutoff (less a minute of slack) is a stale
@@ -1857,7 +1977,7 @@ export class ArticlesForTopicsService {
     // link stale" still mean the topic has no warm answer.
     if (allLinkedArticles.length === 0) return null;
 
-    let linkedArticles = allLinkedArticles;
+    let storyNames: string[] = [];
     if (names) {
       const resolved = await names;
       // Fail closed for this request only: nothing is cached.
@@ -1865,34 +1985,62 @@ export class ArticlesForTopicsService {
       if (resolved.generated) {
         await this.persistStoryNames(topicText, resolved.names);
       }
-      linkedArticles = this.applyStoryNames(
-        'warm',
-        topicText,
-        allLinkedArticles,
-        articleMatchText,
-        resolved.names,
-      );
+      storyNames = resolved.names;
     }
+    let place: StoryPlace | null = null;
     if (gates) {
       const resolved = await gates;
       if (resolved === 'failed') return [];
       if (resolved.generated) {
         await this.persistStoryGates(topicText, resolved.place);
       }
-      linkedArticles = await this.applyStoryGates(
+      place = resolved.place;
+    }
+
+    // Links hold the vector matches; articles naming the place join them.
+    const placeRows = await this.placeNameMatches(
+      await this.placeNamesFor(gates ? place : undefined, places),
+      cutoffDate,
+    );
+    const placeNamed = new Set(placeRows.map(idOf));
+    const linkedIds = new Set(allLinkedArticles.map(idOf));
+    const nameOnly = new Set(
+      [...placeNamed].filter((id) => !linkedIds.has(id)),
+    );
+    let linkedArticles = newestFirst(mergeById(allLinkedArticles, placeRows));
+
+    if (names) {
+      linkedArticles = this.applyStoryNames(
         'warm',
         topicText,
         linkedArticles,
-        resolved.place,
+        articleMatchText,
+        storyNames,
+        'must-match',
+        isPlaceOnlyFollow(topicText, place) ? placeNamed : undefined,
       );
     }
-    linkedArticles = await this.applyPlaceAnchor(
-      'warm',
-      topicText,
-      linkedArticles,
-      placeMatchText,
-      places,
-    );
+    if (gates) {
+      // The article check is paid per article: check only what can be served.
+      linkedArticles = await this.applyStoryGates(
+        'warm',
+        topicText,
+        linkedArticles.slice(0, MAX_TOPIC_ENTRIES),
+        place,
+        placeNamed,
+        nameOnly,
+      );
+    }
+    linkedArticles = (
+      await this.applyPlaceAnchor(
+        'warm',
+        topicText,
+        linkedArticles,
+        placeMatchText,
+        places,
+        placeNamed,
+      )
+    ).slice(0, MAX_TOPIC_ENTRIES);
 
     // Filtered to nothing is a real answer, not a cache miss: falling through
     // to the cold path would embed and search only to filter a superset of the
@@ -1901,20 +2049,6 @@ export class ArticlesForTopicsService {
       await this.cacheEmpty(key, strict);
       return [];
     }
-
-    // Best match first. The previous order was the `$in` fetch's, i.e. _id
-    // ascending, so `limitPerTopic` took the OLDEST links rather than the
-    // closest ones. `_id` breaks ties because `paginateEntries` resolves
-    // `afterCursor` by index: without a total order, a cache expiry mid-
-    // pagination can skip or repeat articles.
-    linkedArticles.sort((a, b) => {
-      const aId = a._id.toString();
-      const bId = b._id.toString();
-      const byConfidence =
-        (confidenceByArticle.get(bId) ?? 0) -
-        (confidenceByArticle.get(aId) ?? 0);
-      return byConfidence !== 0 ? byConfidence : aId.localeCompare(bId);
-    });
 
     const articleObjectIds = linkedArticles.map((a) => a._id);
     const [clusterLinks, pubSources] = await Promise.all([
@@ -1952,8 +2086,8 @@ export class ArticlesForTopicsService {
           pub?.detected_language_code ??
           pub?.feed_language_code,
         pubDate: (a.pubDate ?? a.createdAt ?? new Date()).toISOString(),
-        // `score` is deliberately NOT set from the link's `confidence`, even
-        // though it is now in hand and the two are the same quantity. `score`
+        // `score` is deliberately NOT set from the link's `confidence`,
+        // though the two are the same quantity. `score`
         // feeds `matchMeta.vectorScore`, and the client multiplies every
         // positive topic weight by smoothstep(v, 0.78, 0.90) whenever that
         // value is non-null. Warm rows are null today, so the discount is inert
@@ -2121,40 +2255,41 @@ export class ArticlesForTopicsService {
   ): Promise<CachedArticleEntry[]> {
     const cutoffDate = cutoffFor(strict);
 
-    // createdAt is passed as a pre-filter inside $vectorSearch so the ANN only
-    // considers documents within the 24h window. This requires the Atlas vector
-    // search index to declare createdAt as a { type: "filter" } field.
-    // Without this, ANN scores the full collection then $match drops stale docs,
-    // forcing a larger numCandidates to compensate for the post-filter loss.
+    // Every match in the window, newest first. See windowedVectorStages for
+    // the search budget with and without the window inside the search.
     const pipeline: any[] = [
-      {
-        $vectorSearch: {
-          index: 'embedding_article_data_retrieval_index',
-          path: 'embedding_article_data_retrieval',
-          queryVector: queryEmbedding,
-          numCandidates: NUM_CANDIDATES,
-          limit: VECTOR_SEARCH_LIMIT,
-          filter: { createdAt: { $gte: cutoffDate } },
-        },
-      },
-      { $addFields: { score: { $meta: 'vectorSearchScore' } } },
+      ...windowedVectorStages({
+        queryVector: queryEmbedding,
+        since: cutoffDate,
+        minScore: this.minScore,
+        prefilter: this.createdAtPrefilter,
+      }),
       // POST-ANN, not a $vectorSearch `filter`: `url_security_state` is not
       // declared as a filter field on the Atlas index, so it cannot go inside
       // the ANN stage. Insecure rows are ~1.3% of the corpus, so the candidate
       // loss from filtering after the fact is negligible.
-      {
-        $match: {
-          ...SERVABLE_URL_SECURITY_FILTER,
-          score: { $gte: this.minScore },
-        },
-      },
-      { $limit: VECTOR_SEARCH_LIMIT },
+      { $match: { ...SERVABLE_URL_SECURITY_FILTER } },
+      // Before the sort, so the sort never holds the vectors.
       { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
+      { $sort: { createdAt: -1, _id: -1 } },
+      { $limit: TOPIC_MATCH_BUDGET },
     ];
 
-    const rawResultsAll = await this.newsArticleModel
-      .aggregate<Record<string, unknown>>(pipeline)
+    const vectorRows = await this.newsArticleModel
+      .aggregate<Record<string, unknown> & MatchedRow>(pipeline)
       .exec();
+
+    // Articles naming the place join the vector matches, whatever their score.
+    const placeRows = (await this.placeNameMatches(
+      await this.placeNamesFor(place, places),
+      cutoffDate,
+    )) as unknown as (Record<string, unknown> & MatchedRow)[];
+    const placeNamed = new Set(placeRows.map(idOf));
+    const vectorIds = new Set(vectorRows.map(idOf));
+    const nameOnly = new Set(
+      [...placeNamed].filter((id) => !vectorIds.has(id)),
+    );
+    const rawResultsAll = newestFirst(mergeById(vectorRows, placeRows));
 
     // A followed story keeps only articles that name it (see @mera/shared
     // must-match); every other topic is unfiltered.
@@ -2166,16 +2301,29 @@ export class ArticlesForTopicsService {
       rawResultsAll,
       coldMatchText,
       names,
+      'must-match',
+      place && isPlaceOnlyFollow(topicText, place) ? placeNamed : undefined,
     );
-    const rawResults = await this.applyPlaceAnchor(
-      'cold',
-      topicText,
-      place === undefined
-        ? named
-        : await this.applyStoryGates('cold', topicText, named, place),
-      (r) => placeMatchText(r as Parameters<typeof placeMatchText>[0]),
-      places,
-    );
+    const rawResults = (
+      await this.applyPlaceAnchor(
+        'cold',
+        topicText,
+        place === undefined
+          ? named
+          : // The article check is paid per article: check only what can be served.
+            await this.applyStoryGates(
+              'cold',
+              topicText,
+              named.slice(0, MAX_TOPIC_ENTRIES),
+              place,
+              placeNamed,
+              nameOnly,
+            ),
+        (r) => placeMatchText(r as Parameters<typeof placeMatchText>[0]),
+        places,
+        placeNamed,
+      )
+    ).slice(0, MAX_TOPIC_ENTRIES);
 
     if (rawResults.length === 0) {
       await this.cacheEmpty(key, strict);

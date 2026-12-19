@@ -3,9 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { vectorMinScore } from '@mera/shared/embedding-provider/embedding-config';
 import {
-  VECTOR_SEARCH_DATA_RETRIEVAL_RESULT_LIMIT,
-  VECTOR_SEARCH_DATA_RETRIEVAL_NUM_CANDIDATES,
-} from '../../../constants';
+  createdAtPrefilter,
+  windowedVectorStages,
+} from '@mera/shared/retrieval/windowed-vector-search';
 import { Model } from 'mongoose';
 import {
   NewsArticle,
@@ -17,16 +17,12 @@ export interface ArticleSearchResult {
   score: number;
 }
 
-export interface SearchConfig {
-  vectorSearchLimit?: number;
-  vectorSearchNumCandidates?: number;
-}
-
 @Injectable()
 export class ArticleSearchService {
   private readonly logger = new Logger(ArticleSearchService.name);
 
   private readonly minScore: number;
+  private readonly prefilter: boolean;
 
   constructor(
     @InjectModel(NewsArticle.name)
@@ -34,23 +30,21 @@ export class ArticleSearchService {
     config: ConfigService,
   ) {
     this.minScore = vectorMinScore(config);
+    this.prefilter = createdAtPrefilter(config);
   }
 
   /**
-   * Vector search on embedding_article_data_retrieval using cosine similarity.
-   * Used for topic-to-article linking in the personalization pipeline.
+   * Every article from the last 24 hours that scores at least the floor for
+   * the topic (up to `TOPIC_MATCH_BUDGET`, or twice it without the window
+   * inside the search), for topic-to-article linking. Topics are served
+   * newest first, so linking only the closest few would hide the day's
+   * newest matches behind older, closer ones.
    *
    * Requires MongoDB Atlas vector index: embedding_article_data_retrieval_index
    */
   async searchArticlesForTopic(
     topicEmbedding: number[],
-    config: SearchConfig = {},
   ): Promise<ArticleSearchResult[]> {
-    const {
-      vectorSearchLimit = VECTOR_SEARCH_DATA_RETRIEVAL_RESULT_LIMIT,
-      vectorSearchNumCandidates = VECTOR_SEARCH_DATA_RETRIEVAL_NUM_CANDIDATES,
-    } = config;
-
     // Processing window: match only articles from the last 24h even though
     // the model TTL retains them for 48h. The 2nd day is a read buffer for
     // user access, not a reprocessing window — linking topics to 25-48h-old
@@ -59,31 +53,12 @@ export class ArticleSearchService {
 
     try {
       const pipeline: any[] = [
-        {
-          $vectorSearch: {
-            index: 'embedding_article_data_retrieval_index',
-            path: 'embedding_article_data_retrieval',
-            queryVector: topicEmbedding,
-            numCandidates: vectorSearchNumCandidates,
-            limit: vectorSearchLimit,
-            // Push the recency window into the ANN search itself (the index
-            // declares `createdAt` as a filter field). This stops candidates
-            // being "spent" on 25-48h-old articles that a post-$match would
-            // then discard.
-            filter: { createdAt: { $gte: twentyFourHoursAgo } },
-          },
-        },
-        {
-          $addFields: {
-            score: { $meta: 'vectorSearchScore' },
-          },
-        },
-        {
-          $match: {
-            score: { $gte: this.minScore },
-          },
-        },
-        { $limit: vectorSearchLimit },
+        ...windowedVectorStages({
+          queryVector: topicEmbedding,
+          since: twentyFourHoursAgo,
+          minScore: this.minScore,
+          prefilter: this.prefilter,
+        }),
         // Only what callers use; $$ROOT would drag both 768-dim embeddings back.
         { $project: { _id: 1, score: 1 } },
       ];

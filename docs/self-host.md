@@ -381,6 +381,10 @@ LOCAL_SCHEDULES=true
 # Lowest score a topic match may have. Pick yours in step 12.
 VECTOR_MIN_SCORE=0.78
 
+# Your vector index has createdAt as a filter field (the worker creates it so, and so does
+# the manual route in step 5), so topic searches keep their time window inside the search.
+VECTOR_SEARCH_CREATED_AT_FILTER=true
+
 # Name your install and a way to reach you, so publishers know who fetches their feeds.
 FEED_FETCH_USER_AGENT="my-news-server (contact: me@example.com)"
 
@@ -408,6 +412,7 @@ The settings this guide uses:
 | `EMBEDDING_API_KEY` | no | | all | Sent as a bearer token when set. |
 | `EMBEDDING_DIMS` | no | `768` | all | The vector size your model makes. |
 | `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. |
+| `VECTOR_SEARCH_CREATED_AT_FILTER` | no | `false` | worker, news API | `true` keeps a topic search's time window inside the vector search, which is cheaper. Only for a vector index with `createdAt` as a filter field, as the worker and [the manual route](#create-the-indexes-by-hand) create it. |
 | `TRANSLATION_PROVIDER` | no | `gemini` | worker | `gemini` or `none`. (`routed` is an advanced mode not covered here; `fake` is for tests.) |
 | `GEMINI_API_KEY` | with `gemini` | | worker | Your Gemini key. |
 | `NEWS_API_OPEN` | no | `false` | news API | `true` answers without a key. |
