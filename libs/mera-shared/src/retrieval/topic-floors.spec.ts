@@ -55,4 +55,16 @@ describe('words', () => {
       keepsMatch(0.75, false, f, words, () => 'epstein and congress'),
     ).toBe(false);
   });
+
+  it('asks a one-word story for its one word, and keeps nothing in the band for a story with none', () => {
+    const f = topicFloors(config({}));
+    expect(keepsMatch(0.75, true, f, ['bhopal'], () => 'rain in bhopal')).toBe(
+      true,
+    );
+    expect(keepsMatch(0.75, true, f, ['bhopal'], () => 'rain in indore')).toBe(
+      false,
+    );
+    expect(keepsMatch(0.75, true, f, [], () => 'anything')).toBe(false);
+    expect(keepsMatch(0.79, true, f, [], () => 'anything')).toBe(true);
+  });
 });

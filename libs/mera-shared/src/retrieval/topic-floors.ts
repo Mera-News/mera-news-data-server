@@ -10,9 +10,9 @@ import {
  *
  * On the calibrated model, measured against labelled matches:
  * - a followed story keeps a match at the base or above, or down to
- *   `base - 0.04` when the article holds at least two of the story's
- *   distinctive words (the same relevant matches as a flat `base - 0.02`,
- *   with half the off-story ones);
+ *   `base - 0.04` when the article holds two of the story's distinctive
+ *   words, or its one word when it has only one (the same relevant matches
+ *   as a flat `base - 0.02`, with half the off-story ones);
  * - any other topic keeps a match at `base - 0.01`; a word rule did not help
  *   there.
  * The search reaches down to the lowest floor. On any other model the offsets
@@ -31,7 +31,7 @@ export interface TopicFloors {
 
 export const STORY_WORDS_OFFSET = 0.04;
 export const TOPIC_OFFSET = 0.01;
-/** Distinctive topic words an article needs in the story's word band. */
+/** Distinctive topic words an article needs in the story's word band (fewer when the story has fewer). */
 export const STORY_WORDS_REQUIRED = 2;
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -123,5 +123,8 @@ export function keepsMatch(
   if (score < floors.storyWords || floors.storyWords >= floors.story) {
     return false;
   }
-  return wordHits(words, haystack()) >= STORY_WORDS_REQUIRED;
+  if (words.length === 0) return false;
+  return (
+    wordHits(words, haystack()) >= Math.min(STORY_WORDS_REQUIRED, words.length)
+  );
 }
