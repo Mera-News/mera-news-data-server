@@ -149,13 +149,13 @@ export class ArticleWithClusters {
 
   @Field(() => [String], {
     nullable: true,
-    deprecationReason: 'Not populated: the enrichment step is off.',
+    deprecationReason: 'Filled only when article enrichment runs.',
   })
   entities?: string[];
 
   @Field({
     nullable: true,
-    deprecationReason: 'Not populated: the enrichment step is off.',
+    deprecationReason: 'Filled only when article enrichment runs.',
   })
   event_type?: string;
 

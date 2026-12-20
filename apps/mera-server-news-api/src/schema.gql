@@ -60,8 +60,8 @@ type ArticleWithClusters {
   """
   creator: String
   description_en: String
-  entities: [String!] @deprecated(reason: "Not populated: the enrichment step is off.")
-  event_type: String @deprecated(reason: "Not populated: the enrichment step is off.")
+  entities: [String!] @deprecated(reason: "Filled only when article enrichment runs.")
+  event_type: String @deprecated(reason: "Filled only when article enrichment runs.")
   geo_tags: [GeoTagDto!]
 
   """
@@ -215,8 +215,8 @@ type NewsArticle {
   description_en_internal_only: String @deprecated(reason: "Use description_en instead. Superseded by the v3 pipeline.")
   embedding_attempts: Int
   embedding_status: String
-  entities: [String!] @deprecated(reason: "Not populated: the enrichment step is off.")
-  event_type: String @deprecated(reason: "Not populated: the enrichment step is off.")
+  entities: [String!] @deprecated(reason: "Filled only when article enrichment runs.")
+  event_type: String @deprecated(reason: "Filled only when article enrichment runs.")
   fetchPublicationId: ID @deprecated(reason: "v1-only link to the fetch state machine; unused by the v3 pipeline.")
   geo_tags: [GeoTagDto!]
 

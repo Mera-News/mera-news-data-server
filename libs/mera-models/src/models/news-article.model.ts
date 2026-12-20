@@ -421,14 +421,14 @@ export class NewsArticle {
 
   @Field(() => [String], {
     nullable: true,
-    deprecationReason: 'Not populated: the enrichment step is off.',
+    deprecationReason: 'Filled only when article enrichment runs.',
   })
   @Prop({ type: [String], required: false })
   entities?: string[];
 
   @Field({
     nullable: true,
-    deprecationReason: 'Not populated: the enrichment step is off.',
+    deprecationReason: 'Filled only when article enrichment runs.',
   })
   @Prop({ required: false })
   event_type?: string;

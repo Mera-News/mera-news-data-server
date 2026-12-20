@@ -140,14 +140,15 @@ describe('client and app news documents against the news API schema', () => {
     expect(gone.filter((name) => name in fields)).toEqual([]);
   });
 
+  const ENRICHMENT_ONLY = 'Filled only when article enrichment runs.';
   it.each([
-    ['NewsArticle', 'entities'],
-    ['NewsArticle', 'event_type'],
-    ['NewsArticle', 'category'],
-    ['ArticleWithClusters', 'entities'],
-    ['ArticleWithClusters', 'event_type'],
-  ])('%s.%s stays, deprecated', (type, name) => {
+    ['NewsArticle', 'entities', ENRICHMENT_ONLY],
+    ['NewsArticle', 'event_type', ENRICHMENT_ONLY],
+    ['NewsArticle', 'category', 'Not populated.'],
+    ['ArticleWithClusters', 'entities', ENRICHMENT_ONLY],
+    ['ArticleWithClusters', 'event_type', ENRICHMENT_ONLY],
+  ])('%s.%s stays, deprecated', (type, name, reason) => {
     const field = (schema.getType(type) as GraphQLObjectType).getFields()[name];
-    expect(field?.deprecationReason).toMatch(/^Not populated/);
+    expect(field?.deprecationReason).toBe(reason);
   });
 });
