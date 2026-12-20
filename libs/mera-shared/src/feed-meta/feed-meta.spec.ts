@@ -47,6 +47,12 @@ describe('topicPathForCategories', () => {
     ).toBeUndefined();
   });
 
+  it('ignores names inherited from Object.prototype', () => {
+    expect(
+      topicPathForCategories(['Constructor', '__proto__', 'toString']),
+    ).toBeUndefined();
+  });
+
   it('maps only to level-1 paths that are chip topics', () => {
     const allowed = new Set([
       '/Arts & Entertainment',
@@ -112,6 +118,16 @@ describe('contentKind', () => {
       contentKind({ ...base, categories: ['Letters to the Editor'] }),
     ).toBe('opinion');
     expect(contentKind({ ...base, categories: ['Analysis'] })).toBeUndefined();
+  });
+
+  it('ignores names inherited from Object.prototype', () => {
+    expect(
+      contentKind({
+        ...base,
+        link: 'https://a.example.test/f1/constructor/123',
+        categories: ['Constructor', '__proto__', 'hasOwnProperty'],
+      }),
+    ).toBeUndefined();
   });
 
   it('reads a live title prefix', () => {

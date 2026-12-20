@@ -7,7 +7,7 @@ export type ContentKind = 'video' | 'audio' | 'podcast' | 'live' | 'opinion';
  * Kept to words that mean the kind in every feed seen; ambiguous ones
  * ("analysis", "watch", "tv", "trailer") are left out on purpose.
  */
-const KIND_BY_WORD: Readonly<Record<string, ContentKind>> = {
+const KIND_WORDS: Readonly<Record<string, ContentKind>> = {
   // opinion
   opinion: 'opinion',
   opinions: 'opinion',
@@ -90,6 +90,10 @@ const KIND_BY_WORD: Readonly<Record<string, ContentKind>> = {
   'ao-vivo': 'live',
   liverapportering: 'live',
 };
+// A Map, so a word such as "constructor" never reaches Object.prototype.
+const KIND_BY_WORD: ReadonlyMap<string, ContentKind> = new Map(
+  Object.entries(KIND_WORDS),
+);
 
 const PODCAST_WORD = /pod(?:cast|kast)/i;
 const LIVE_TITLE =
@@ -144,8 +148,8 @@ export function contentKind(s: KindSignals): ContentKind | undefined {
   const categories = s.categories.map(categoryKey);
   let kind: ContentKind | undefined;
   for (const m of s.media) kind ??= mediaKind(m);
-  for (const w of segments) kind ??= KIND_BY_WORD[w];
-  for (const w of categories) kind ??= KIND_BY_WORD[w];
+  for (const w of segments) kind ??= KIND_BY_WORD.get(w);
+  for (const w of categories) kind ??= KIND_BY_WORD.get(w);
   if (!kind && s.title && LIVE_TITLE.test(s.title)) kind = 'live';
   if (
     kind === 'audio' &&

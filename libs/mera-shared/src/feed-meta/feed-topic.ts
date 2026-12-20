@@ -1,6 +1,9 @@
 import seed from './topic-seed.json';
 
-const TOPIC_BY_CATEGORY: Readonly<Record<string, string>> = seed;
+// A Map, so a category such as "constructor" never reaches Object.prototype.
+const TOPIC_BY_CATEGORY: ReadonlyMap<string, string> = new Map(
+  Object.entries(seed),
+);
 
 /** The lookup key for a feed category: trimmed, lowercased, single spaces. */
 export function categoryKey(category: string): string {
@@ -15,7 +18,7 @@ export function topicPathForCategories(
   categories: readonly string[],
 ): string | undefined {
   for (const c of categories) {
-    const path = TOPIC_BY_CATEGORY[categoryKey(c)];
+    const path = TOPIC_BY_CATEGORY.get(categoryKey(c));
     if (path) return path;
   }
   return undefined;
