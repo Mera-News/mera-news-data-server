@@ -147,42 +147,22 @@ export class ArticleWithClusters {
     geonameId?: number;
   }[];
 
-  @Field(() => [String], { nullable: true })
+  @Field(() => [String], {
+    nullable: true,
+    deprecationReason: 'Not populated: the enrichment step is off.',
+  })
   entities?: string[];
 
-  @Field({ nullable: true })
+  @Field({
+    nullable: true,
+    deprecationReason: 'Not populated: the enrichment step is off.',
+  })
   event_type?: string;
 
   // The PUBLICATION SOURCE's category (reuses the existing publication-source
   // join), NOT the article's own `category` field.
   @Field({ nullable: true })
   category?: string;
-
-  // --- Enrichment v2 (jev P5b): all nullable, additive. Mirrors the fields
-  // added to NewsArticle in libs/mera-models (jev P5a). geo_tags above is
-  // UNCHANGED in shape but its MEANING moved: it now denotes places the event
-  // happens in or where residents are directly affected, not places merely
-  // mentioned in the article — a semantic change, not a wire one.
-
-  /** global|multi_country|national|regional|city|neighbourhood|none */
-  @Field({ nullable: true })
-  geo_scope?: string;
-
-  /** Up to 3 Google NLP taxonomy paths, best first. */
-  @Field(() => [String], { nullable: true })
-  content_categories?: string[];
-
-  /** news|opinion|analysis|press_release|sponsored|not_news */
-  @Field({ nullable: true })
-  genre?: string;
-
-  /** positive|neutral|negative|distressing */
-  @Field({ nullable: true })
-  tone?: string;
-
-  /** 1-5 severity for the people affected (not geographic breadth). */
-  @Field(() => Int, { nullable: true })
-  significance?: number;
 
   // Max clusterSize over the article's linked clusters (0/null when none).
   @Field(() => Int, { nullable: true })

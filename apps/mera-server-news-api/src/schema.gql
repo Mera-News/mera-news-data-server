@@ -48,7 +48,6 @@ type ArticleWithClusters {
   article_url: String
   category: String
   clusters: [ClusterMembership!]!
-  content_categories: [String!]
 
   """
   What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.
@@ -61,10 +60,8 @@ type ArticleWithClusters {
   """
   creator: String
   description_en: String
-  entities: [String!]
-  event_type: String
-  genre: String
-  geo_scope: String
+  entities: [String!] @deprecated(reason: "Not populated: the enrichment step is off.")
+  event_type: String @deprecated(reason: "Not populated: the enrichment step is off.")
   geo_tags: [GeoTagDto!]
 
   """
@@ -81,11 +78,9 @@ type ArticleWithClusters {
   The publication's phone reading score, 0 to 100, from the reading check. Null when it has none.
   """
   readingScore: Int
-  significance: Int
   story_key: String
   title: String
   title_en: String!
-  tone: String
 
   """
   Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.
@@ -206,16 +201,13 @@ type HeadlineScopeResult {
 type NewsArticle {
   _id: ID!
   article_url: String!
-  category: String
+  category: String @deprecated(reason: "Not populated.")
   clusterConfidence: Float
-  content_categories: [String!]
-  content_category: String
 
   """
   What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.
   """
   content_kind: String
-  country: String
   createdAt: DateTime!
   creator: String
   description: String!
@@ -223,11 +215,9 @@ type NewsArticle {
   description_en_internal_only: String @deprecated(reason: "Use description_en instead. Superseded by the v3 pipeline.")
   embedding_attempts: Int
   embedding_status: String
-  entities: [String!]
-  event_type: String
+  entities: [String!] @deprecated(reason: "Not populated: the enrichment step is off.")
+  event_type: String @deprecated(reason: "Not populated: the enrichment step is off.")
   fetchPublicationId: ID @deprecated(reason: "v1-only link to the fetch state machine; unused by the v3 pipeline.")
-  genre: String
-  geo_scope: String
   geo_tags: [GeoTagDto!]
 
   """
@@ -240,12 +230,10 @@ type NewsArticle {
   pubDate: DateTime!
   publicationSource: PublicationSource
   publicationSourceId: ID!
-  significance: Int
   source_uri: String!
   title: String!
   title_en: String
   title_en_internal_only: String @deprecated(reason: "Use title_en instead. Superseded by the v3 pipeline.")
-  tone: String
 
   """
   Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.

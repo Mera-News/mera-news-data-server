@@ -4,7 +4,17 @@ import {
   GraphQLSchemaBuilderModule,
   GraphQLSchemaFactory,
 } from '@nestjs/graphql';
-import { GraphQLSchema, parse, validate } from 'graphql';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  GraphQLObjectType,
+  GraphQLSchema,
+  buildSchema,
+  lexicographicSortSchema,
+  parse,
+  printSchema,
+  validate,
+} from 'graphql';
 import {
   InternalNewsPublisherFieldResolver,
   InternalNewsResolver,
@@ -98,5 +108,46 @@ describe('client and app news documents against the news API schema', () => {
 
   it('pins the list of documents', () => {
     expect(Object.keys(CLIENT_DOCUMENTS).sort()).toEqual(EXPECTED_OPERATIONS);
+  });
+
+  it('matches the committed schema.gql', () => {
+    const committed = readFileSync(join(__dirname, '..', 'schema.gql'), 'utf8');
+    expect(printSchema(lexicographicSortSchema(schema))).toEqual(
+      printSchema(lexicographicSortSchema(buildSchema(committed))),
+    );
+  });
+
+  // Written only by the enrichment step, which is off.
+  it.each([
+    [
+      'NewsArticle',
+      [
+        'content_categories',
+        'content_category',
+        'country',
+        'genre',
+        'geo_scope',
+        'significance',
+        'tone',
+      ],
+    ],
+    [
+      'ArticleWithClusters',
+      ['content_categories', 'genre', 'geo_scope', 'significance', 'tone'],
+    ],
+  ])('%s no longer serves the dropped fields', (type, gone) => {
+    const fields = (schema.getType(type) as GraphQLObjectType).getFields();
+    expect(gone.filter((name) => name in fields)).toEqual([]);
+  });
+
+  it.each([
+    ['NewsArticle', 'entities'],
+    ['NewsArticle', 'event_type'],
+    ['NewsArticle', 'category'],
+    ['ArticleWithClusters', 'entities'],
+    ['ArticleWithClusters', 'event_type'],
+  ])('%s.%s stays, deprecated', (type, name) => {
+    const field = (schema.getType(type) as GraphQLObjectType).getFields()[name];
+    expect(field?.deprecationReason).toMatch(/^Not populated/);
   });
 });

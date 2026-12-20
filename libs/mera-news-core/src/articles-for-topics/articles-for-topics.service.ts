@@ -550,12 +550,6 @@ type ArticleLean = {
   }[];
   entities?: string[];
   event_type?: string;
-  // Enrichment v2 (jev P5a on NewsArticle; all optional).
-  geo_scope?: string;
-  content_categories?: string[];
-  genre?: string;
-  tone?: string;
-  significance?: number;
   // The seed article's id (24-hex string), written once at ingest.
   story_key?: string | null;
   // Packed sign-bit vector sidecar (select: false on the model — only
@@ -2878,12 +2872,6 @@ export class ArticlesForTopicsService {
         category: pub?.category,
         maxClusterSize,
         vector_sidecar_packed: toBase64Sidecar(a.vector_sidecar_packed),
-        // Enrichment v2 (all nullable/additive).
-        geo_scope: a.geo_scope,
-        content_categories: a.content_categories,
-        genre: a.genre,
-        tone: a.tone,
-        significance: a.significance,
         story_key: a.story_key ?? null,
         creator: a.creator,
         topic_path: a.topic_path,

@@ -233,11 +233,10 @@ export class NewsArticle {
   embedding_attempts?: number;
 
   /** Resolved publication country name + category, stamped at ingest so failed items can be re-enqueued with a fully rebuilt payload (embedding enrichment needs them). */
-  @Field({ nullable: true })
   @Prop({ required: false })
   country?: string;
 
-  @Field({ nullable: true })
+  @Field({ nullable: true, deprecationReason: 'Not populated.' })
   @Prop({ required: false })
   category?: string;
 
@@ -420,11 +419,17 @@ export class NewsArticle {
     source?: 'url';
   }[];
 
-  @Field(() => [String], { nullable: true })
+  @Field(() => [String], {
+    nullable: true,
+    deprecationReason: 'Not populated: the enrichment step is off.',
+  })
   @Prop({ type: [String], required: false })
   entities?: string[];
 
-  @Field({ nullable: true })
+  @Field({
+    nullable: true,
+    deprecationReason: 'Not populated: the enrichment step is off.',
+  })
   @Prop({ required: false })
   event_type?: string;
 
@@ -443,7 +448,6 @@ export class NewsArticle {
    * No consumer reads it yet. It exists so data can accumulate the moment the
    * flag is turned on.
    */
-  @Field({ nullable: true })
   @Prop({ required: false })
   content_category?: string;
 
@@ -454,7 +458,6 @@ export class NewsArticle {
   // before the write, so an unknown value is never persisted.
 
   /** How wide the directly affected area is: global|multi_country|national|regional|city|neighbourhood|none. */
-  @Field({ nullable: true })
   @Prop({ required: false })
   geo_scope?: string;
 
@@ -462,22 +465,18 @@ export class NewsArticle {
    * Up to 3 Google Cloud NLP content-category paths, best first, snapped onto
    * the full NLP tree (nlp-category-tree.ts), no path a prefix of another.
    */
-  @Field(() => [String], { nullable: true })
   @Prop({ type: [String], required: false })
   content_categories?: string[];
 
   /** news|opinion|analysis|press_release|sponsored|not_news */
-  @Field({ nullable: true })
   @Prop({ required: false })
   genre?: string;
 
   /** positive|neutral|negative|distressing */
-  @Field({ nullable: true })
   @Prop({ required: false })
   tone?: string;
 
   /** 1-5 severity for the people affected (not geographic breadth). */
-  @Field(() => Int, { nullable: true })
   @Prop({ required: false })
   significance?: number;
 

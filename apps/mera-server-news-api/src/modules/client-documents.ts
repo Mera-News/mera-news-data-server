@@ -90,8 +90,6 @@ export const CLIENT_DOCUMENTS: Record<string, string> = {
       topic_path
       content_kind
       image_credit
-      genre
-      content_categories
       geo_tags {
         city
         region
