@@ -90,6 +90,34 @@ export class NewsArticle {
   @Prop()
   image_url?: string;
 
+  // --- Card metadata, read from the feed item at ingest. No index on any of
+  // them: `autoIndex` would build one on deploy over the largest collection,
+  // and no query filters on them. `news-article.model.spec.ts` pins that.
+
+  @Field({
+    nullable: true,
+    description:
+      'The image\'s credit as the feed gives it, normalised to "© Name". Null when the feed gives none.',
+  })
+  @Prop({ type: String, required: false })
+  image_credit?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      "Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.",
+  })
+  @Prop({ type: String, required: false })
+  topic_path?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      'What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.',
+  })
+  @Prop({ type: String, required: false })
+  content_kind?: string;
+
   @Field()
   @Prop({ required: true })
   source_uri!: string;

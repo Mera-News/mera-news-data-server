@@ -49,13 +49,28 @@ type ArticleWithClusters {
   category: String
   clusters: [ClusterMembership!]!
   content_categories: [String!]
+
+  """
+  What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.
+  """
+  content_kind: String
   country_code: String
+
+  """
+  The byline as the feed gives it, several authors joined with ", ". Null when the feed gives none.
+  """
+  creator: String
   description_en: String
   entities: [String!]
   event_type: String
   genre: String
   geo_scope: String
   geo_tags: [GeoTagDto!]
+
+  """
+  The image's credit as the feed gives it, normalised to "© Name". Null when the feed gives none.
+  """
+  image_credit: String
   image_url: String
   language_code: String
   maxClusterSize: Int
@@ -71,6 +86,11 @@ type ArticleWithClusters {
   title: String
   title_en: String!
   tone: String
+
+  """
+  Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.
+  """
+  topic_path: String
   vector_sidecar_packed: String
 }
 
@@ -190,6 +210,11 @@ type NewsArticle {
   clusterConfidence: Float
   content_categories: [String!]
   content_category: String
+
+  """
+  What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.
+  """
+  content_kind: String
   country: String
   createdAt: DateTime!
   creator: String
@@ -204,6 +229,11 @@ type NewsArticle {
   genre: String
   geo_scope: String
   geo_tags: [GeoTagDto!]
+
+  """
+  The image's credit as the feed gives it, normalised to "© Name". Null when the feed gives none.
+  """
+  image_credit: String
   image_url: String
   original_language_code: String
   processingStatus: ArticleProcessingStatus @deprecated(reason: "v1-only pipeline state; in v3 an article present in the DB is complete.")
@@ -216,6 +246,11 @@ type NewsArticle {
   title_en: String
   title_en_internal_only: String @deprecated(reason: "Use title_en instead. Superseded by the v3 pipeline.")
   tone: String
+
+  """
+  Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.
+  """
+  topic_path: String
   translation_attempts: Int
   translation_skip_reason: String
   translation_skipped: Boolean

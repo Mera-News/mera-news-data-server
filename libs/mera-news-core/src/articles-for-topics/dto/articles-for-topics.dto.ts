@@ -210,6 +210,34 @@ export class ArticleWithClusters {
   // Null when the article predates this field or embedding failed.
   @Field({ nullable: true })
   vector_sidecar_packed?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      'The byline as the feed gives it, several authors joined with ", ". Null when the feed gives none.',
+  })
+  creator?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      "Level-1 Google NLP content category path, such as /Finance, mapped from the feed item's categories. Null when no category maps.",
+  })
+  topic_path?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      'What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.',
+  })
+  content_kind?: string;
+
+  @Field({
+    nullable: true,
+    description:
+      'The image\'s credit as the feed gives it, normalised to "© Name". Null when the feed gives none.',
+  })
+  image_credit?: string;
 }
 
 @ObjectType({

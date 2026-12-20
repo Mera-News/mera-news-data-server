@@ -26,9 +26,13 @@ export interface RssFeedItem {
   description?: string;
   pubDate?: string;
   creator?: string;
+  creators?: unknown[];
+  author?: string;
+  summary?: string;
   link?: string;
   enclosure?: {
     url?: string;
+    type?: string;
   };
   mediaThumbnail?: string | MediaCandidate | MediaCandidate[];
   mediaContent?: string | MediaCandidate | MediaCandidate[];
@@ -48,7 +52,14 @@ export interface MediaCandidate {
   url?: string;
   width?: string;
   height?: string;
-  $?: { url?: string; width?: string; height?: string };
+  $?: {
+    url?: string;
+    width?: string;
+    height?: string;
+    type?: string;
+    medium?: string;
+  };
+  'media:credit'?: unknown[];
 }
 
 @Injectable()
@@ -63,12 +74,18 @@ export class RSSFeedService {
         // `<media:content>` (one per resolution) or `<media:thumbnail>`.
         // Without it, xml2js silently keeps only the LAST element on a
         // multi-element tag, which is not necessarily the best one — see
-        // `selectImageUrl` in load-rss-feed.service.ts for how the array is
+        // `selectImage` in load-rss-feed.service.ts for how the array is
         // resolved down to a single URL.
+        // `creators` keeps every `<dc:creator>`; rss-parser's own `creator`
+        // holds only the first (or the RSS `<author>`). `atomCategories` also
+        // matches RSS `<category>`, which the reader de-duplicates.
         item: [
-          ['dc:creator', 'creator'],
+          ['dc:creator', 'creators', { keepArray: true }],
           ['media:thumbnail', 'mediaThumbnail', { keepArray: true }],
           ['media:content', 'mediaContent', { keepArray: true }],
+          ['media:group', 'mediaGroup', { keepArray: true }],
+          ['media:credit', 'mediaCredit', { keepArray: true }],
+          ['category', 'atomCategories', { keepArray: true }],
         ],
       },
     });

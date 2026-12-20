@@ -52,3 +52,24 @@ describe('NewsArticle story-dedup fields', () => {
     }
   });
 });
+
+/** Card metadata written at ingest: plain strings, never indexed. */
+describe('NewsArticle card metadata fields', () => {
+  const fields = ['image_credit', 'topic_path', 'content_kind'];
+
+  it('declares each as a String path with no index', () => {
+    for (const [spec] of NewsArticleSchema.indexes()) {
+      for (const f of fields) expect(Object.keys(spec)).not.toContain(f);
+    }
+    for (const f of fields) {
+      const path = NewsArticleSchema.path(f) as unknown as {
+        instance: string;
+        options: Record<string, unknown>;
+      };
+      expect(path.instance).toBe('String');
+      expect(path.options.index).toBeUndefined();
+      expect(path.options.unique).toBeUndefined();
+      expect(path.options.sparse).toBeUndefined();
+    }
+  });
+});

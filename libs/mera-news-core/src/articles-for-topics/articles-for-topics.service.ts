@@ -482,6 +482,11 @@ type ArticleLean = {
   pubDate?: Date;
   createdAt?: Date;
   publicationSourceId: Types.ObjectId;
+  // Card metadata, written at ingest (all optional).
+  creator?: string;
+  topic_path?: string;
+  content_kind?: string;
+  image_credit?: string;
   // Hydration metadata (written by the tagging pipeline; all optional).
   geo_tags?: {
     city?: string;
@@ -2489,6 +2494,10 @@ export class ArticlesForTopicsService {
         tone: a.tone,
         significance: a.significance,
         story_key: a.story_key ?? null,
+        creator: a.creator,
+        topic_path: a.topic_path,
+        content_kind: a.content_kind,
+        image_credit: a.image_credit,
         readingScore:
           typeof pub?.readingScore === 'number' &&
           Number.isFinite(pub.readingScore)

@@ -56,7 +56,15 @@ import {
   ArticleFingerprint,
   ArticleFingerprintDocument,
 } from '@mera/models/models/article-fingerprint.model';
-import type { MediaCandidate } from '../../shared-utilities/rss-feed/rss-feed.service';
+import type {
+  MediaCandidate,
+  RssFeedItem,
+} from '../../shared-utilities/rss-feed/rss-feed.service';
+import { feedAuthor } from '@mera/shared/feed-meta/author';
+import { contentKind } from '@mera/shared/feed-meta/content-kind';
+import { firstCredit } from '@mera/shared/feed-meta/credit';
+import { feedTexts } from '@mera/shared/feed-meta/feed-text';
+import { topicPathForCategories } from '@mera/shared/feed-meta/feed-topic';
 import {
   SOURCE_CONNECTOR,
   type SourceConnector,
@@ -123,21 +131,6 @@ export interface LoadRssFeedResult {
   errors?: number;
   totalParsed?: number;
   updatedFields?: string[];
-}
-
-interface RssFeedItem {
-  title?: string;
-  contentSnippet?: string;
-  description?: string;
-  pubDate?: string;
-  creator?: string;
-  link?: string;
-  enclosure?: {
-    url?: string;
-  };
-  mediaThumbnail?: string | MediaCandidate | MediaCandidate[];
-  mediaContent?: string | MediaCandidate | MediaCandidate[];
-  [key: string]: any;
 }
 
 const UNFILLED_TEMPLATE = /\$\{?[A-Za-z_]\w*\.[A-Za-z_]\w*/;
@@ -1531,16 +1524,16 @@ export class LoadRSSFeedService {
   /**
    * Resolve one `media:thumbnail`/`media:content` field — a bare string, a
    * single object, or (with the parser's `keepArray: true`) an array of
-   * objects — down to one URL. When several candidates declare `width` the
-   * largest wins; ties and undeclared widths keep the first candidate with a
-   * URL, so single-element and no-dimension feeds are unaffected.
+   * objects — down to one candidate. When several candidates declare `width`
+   * the largest wins; ties and undeclared widths keep the first candidate with
+   * a URL, so single-element and no-dimension feeds are unaffected.
    */
-  private resolveMediaCandidateUrl(
+  private resolveMediaCandidate(
     candidate: string | MediaCandidate | MediaCandidate[] | undefined,
-  ): string | undefined {
+  ): { url: string; credit?: string } | undefined {
     if (!candidate) return undefined;
     const list = Array.isArray(candidate) ? candidate : [candidate];
-    let bestUrl: string | undefined;
+    let best: { url: string; credit?: string } | undefined;
     let bestWidth = -1;
     for (const c of list) {
       const url = typeof c === 'string' ? c : c.url || c.$?.url;
@@ -1549,27 +1542,52 @@ export class LoadRSSFeedService {
         typeof c === 'string' ? undefined : (c.width ?? c.$?.width);
       const width = widthRaw ? parseInt(widthRaw, 10) : 0;
       const effectiveWidth = Number.isNaN(width) ? 0 : width;
-      if (bestUrl === undefined || effectiveWidth > bestWidth) {
-        bestUrl = url;
+      if (best === undefined || effectiveWidth > bestWidth) {
+        best = {
+          url,
+          credit:
+            typeof c === 'string' ? undefined : firstCredit(c['media:credit']),
+        };
         bestWidth = effectiveWidth;
       }
     }
-    return bestUrl;
+    return best;
   }
 
   /**
-   * Pick the article image. Preference order: `media:content`, then
-   * `enclosure`, then `media:thumbnail` — `media:content` deliberately
+   * Pick the article image and its credit. Preference order: `media:content`,
+   * then `enclosure`, then `media:thumbnail` — `media:content` deliberately
    * outranks `enclosure`, reversing the old order. A `<media:thumbnail>` is
    * by definition the thumbnail; preferring it (the pre-existing behaviour)
-   * meant picking the low-resolution image on feeds that publish both.
+   * meant picking the low-resolution image on feeds that publish both. The
+   * credit is the chosen candidate's own `<media:credit>`, else the item's.
    */
-  private selectImageUrl(item: RssFeedItem): string | undefined {
-    return (
-      this.resolveMediaCandidateUrl(item.mediaContent) ??
-      item.enclosure?.url ??
-      this.resolveMediaCandidateUrl(item.mediaThumbnail)
-    );
+  private selectImage(item: RssFeedItem): { url?: string; credit?: string } {
+    const chosen =
+      this.resolveMediaCandidate(item.mediaContent) ??
+      (item.enclosure?.url ? { url: item.enclosure.url } : undefined) ??
+      this.resolveMediaCandidate(item.mediaThumbnail);
+    if (!chosen) return {};
+    return {
+      url: chosen.url,
+      credit: chosen.credit ?? firstCredit(item.mediaCredit),
+    };
+  }
+
+  /** Media types of the enclosure and every media element, groups included. */
+  private mediaTypes(item: RssFeedItem): { type?: string; medium?: string }[] {
+    const elements = (v: unknown): MediaCandidate[] =>
+      Array.isArray(v) ? v.filter((c) => c && typeof c === 'object') : [];
+    const groups = elements(item.mediaGroup) as Array<
+      MediaCandidate & { 'media:content'?: unknown }
+    >;
+    return [
+      ...(item.enclosure ? [{ type: item.enclosure.type }] : []),
+      ...[
+        ...elements(item.mediaContent),
+        ...groups.flatMap((g) => elements(g['media:content'])),
+      ].map((c) => ({ type: c.$?.type, medium: c.$?.medium })),
+    ];
   }
 
   /**
@@ -1604,7 +1622,11 @@ export class LoadRSSFeedService {
   ): Record<string, any> {
     const title = sanitizeText(item.title);
     const rawDescription =
-      item.contentSnippet || item.description || item.title || '';
+      item.contentSnippet ||
+      item.description ||
+      item.summary ||
+      item.title ||
+      '';
     const description = sanitizeText(rawDescription);
     const articleUrl = item.link?.trim();
 
@@ -1618,10 +1640,23 @@ export class LoadRSSFeedService {
     }
 
     const pubDate = pubDateMoment.toDate();
-    const creator =
-      typeof item.creator === 'string' ? sanitizeText(item.creator) : undefined;
+    const author = feedAuthor(item.creators, item.creator, item.author);
+    const creator = author ? sanitizeText(author) : undefined;
 
-    const imageUrl = this.selectImageUrl(item);
+    const image = this.selectImage(item);
+    const categories = feedTexts(item.categories, item.atomCategories);
+    const itunes =
+      !!item.itunes &&
+      typeof item.itunes === 'object' &&
+      Object.keys(item.itunes).length > 0;
+    const kind = contentKind({
+      media: this.mediaTypes(item),
+      link: articleUrl,
+      categories,
+      title,
+      itunes,
+    });
+    const topicPath = topicPathForCategories(categories);
 
     // A publisher's CMS can leave its template unfilled ("Vidéo. $content.TitleNoTags").
     if (!title || !articleUrl || UNFILLED_TEMPLATE.test(title)) {
@@ -1637,7 +1672,10 @@ export class LoadRSSFeedService {
       // Scheme-independent, so a later http->https upgrade of article_url
       // leaves them valid.
       copy_keys: buildArticleCopyKeys(articleUrl),
-      image_url: imageUrl,
+      image_url: image.url,
+      ...(image.credit ? { image_credit: sanitizeText(image.credit) } : {}),
+      ...(topicPath ? { topic_path: topicPath } : {}),
+      ...(kind ? { content_kind: kind } : {}),
       source_uri: redactAddress(sourceUri),
       publicationSourceId: new Types.ObjectId(publicationSourceId),
       original_language_code: languageCode,

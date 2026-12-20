@@ -70,6 +70,47 @@ export const CLIENT_DOCUMENTS: Record<string, string> = {
   }
 `,
 
+  GetArticleByIdBylined: `
+  query GetArticleByIdBylined($id: ID!) {
+    articleById(id: $id) {
+      _id
+      title
+      title_en_internal_only
+      description
+      description_en_internal_only
+      pubDate
+      article_url
+      image_url
+      creator
+      source_uri
+      original_language_code
+      category
+      entities
+      event_type
+      topic_path
+      content_kind
+      image_credit
+      genre
+      content_categories
+      geo_tags {
+        city
+        region
+        countryCode
+      }
+      publicationSource {
+        _id
+        publication_name
+        publication_url
+        country_code
+        country_name
+        category
+        detected_language_code
+        feed_language_code
+      }
+    }
+  }
+`,
+
   GetArticleIdsForPersona: `
   query GetArticleIdsForPersona($query: PersonaQueryInput!) {
     articleIdsForPersona(query: $query) {
@@ -245,6 +286,47 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
   }
 `,
 
+  GetArticlesForStoriesBylined: `
+  query GetArticlesForStoriesBylined($articleIds: [ID!]!) {
+    articlesForStories(articleIds: $articleIds) {
+      articles {
+
+        _id
+        clusters {
+          clusterId
+          confidence
+          stableClusterId
+        }
+        title_en
+        title
+        description_en
+        article_url
+        image_url
+        country_code
+        publication_name
+        language_code
+        pubDate
+        geo_tags {
+          city
+          region
+          countryCode
+        }
+        entities
+        event_type
+        category
+        maxClusterSize
+
+        story_key
+        readingScore
+        creator
+        topic_path
+        content_kind
+        image_credit
+      }
+    }
+  }
+`,
+
   GetArticlesForStories: `
   query GetArticlesForStories($articleIds: [ID!]!) {
     articlesForStories(articleIds: $articleIds) {
@@ -348,6 +430,47 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
         category
         maxClusterSize
 
+      }
+    }
+  }
+`,
+
+  GetArticlesForTopicsByIdsBylined: `
+  query GetArticlesForTopicsByIdsBylined($articleIds: [ID!]!) {
+    articlesForTopicsByIds(articleIds: $articleIds) {
+      articles {
+
+        _id
+        clusters {
+          clusterId
+          confidence
+          stableClusterId
+        }
+        title_en
+        title
+        description_en
+        article_url
+        image_url
+        country_code
+        publication_name
+        language_code
+        pubDate
+        geo_tags {
+          city
+          region
+          countryCode
+        }
+        entities
+        event_type
+        category
+        maxClusterSize
+
+        story_key
+        readingScore
+        creator
+        topic_path
+        content_kind
+        image_credit
       }
     }
   }
