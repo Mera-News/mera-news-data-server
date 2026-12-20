@@ -1,3 +1,5 @@
+import { isDistinctiveNameWord } from './topic-floors';
+
 /**
  * Must-match: a followed story's names (e.g. ["Web Summit", "WebSummit"]), any
  * one of which an article has to contain. Names are stored on the anonymous
@@ -101,6 +103,65 @@ export function filterByMustMatch<T>(
     return haystack.trim().length > 0 && patterns.some((p) => p.test(haystack));
   });
   return { kept, names, removed: items.length - kept.length };
+}
+
+/**
+ * Keep the items whose haystack contains any distinctive word of any name: a
+ * word of four letters or more that is not common news language, or an
+ * all-capitals acronym of two or three letters (matched in capitals). A name
+ * with no such word must appear whole, as in `filterByMustMatch`. A story's
+ * names are grounded in its own text, so one word of a name is enough: the
+ * whole phrase ("Epstein Files Bill") missed most reports on the story.
+ * Fails closed like `filterByMustMatch`.
+ */
+export function filterByNameWords<T>(
+  names: string[],
+  items: T[],
+  getText: (item: T) => ArticleMatchText,
+): MustMatchOutcome<T> {
+  const patterns = names.flatMap(nameWordPatterns);
+  const kept = items.filter((item) => {
+    const haystack = buildHaystack(getText(item)).normalize('NFC');
+    if (haystack.trim().length === 0) return false;
+    // Acronyms are matched in capitals, so they test the original text.
+    const original = rawHaystack(getText(item)).normalize('NFC');
+    return patterns.some(({ re, cased }) =>
+      re.test(cased ? original : haystack),
+    );
+  });
+  return { kept, names, removed: items.length - kept.length };
+}
+
+function rawHaystack(text: ArticleMatchText): string {
+  return [
+    text.titleEn,
+    text.descriptionEn,
+    text.titleOriginal,
+    ...(text.places ?? []),
+  ]
+    .filter((s): s is string => typeof s === 'string' && s.length > 0)
+    .join('\u0001');
+}
+
+const NAME_TOKEN = /[\p{L}\p{N}]+/gu;
+
+function nameWordPatterns(name: string): { re: RegExp; cased: boolean }[] {
+  const out: { re: RegExp; cased: boolean }[] = [];
+  for (const token of name.normalize('NFC').match(NAME_TOKEN) ?? []) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (/^\p{Lu}{2,3}$/u.test(token)) {
+      out.push({
+        re: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u'),
+        cased: true,
+      });
+    } else if (isDistinctiveNameWord(token)) {
+      out.push({
+        re: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu'),
+        cased: false,
+      });
+    }
+  }
+  return out.length > 0 ? out : [{ re: namePattern(name), cased: false }];
 }
 
 const WORD_SPLIT = /[^\p{L}\p{N}]+/u;

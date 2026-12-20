@@ -294,9 +294,10 @@ export class DataRetentionSweepService {
    *
    * ⚠️ The CASCADE is NOT re-guarded — it runs before the parent delete and
    * keys on the ids selected. A filtered rule that also cascaded could therefore
-   * delete dependents of a parent that then survives the re-filter. No filtered
-   * rule has a cascade today; if one ever does, the cascade needs the same
-   * treatment (or the parent delete has to move first).
+   * delete dependents of a parent that then survives the re-filter. The 48h
+   * `NewsArticle` rule cascades safely: its rows are past the age at which the
+   * linker sets `story_kept`. Any other filtered rule that cascades needs the
+   * same treatment (or the parent delete has to move first).
    */
   private async sweepRule(
     rule: RetentionRule,

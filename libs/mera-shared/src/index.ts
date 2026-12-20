@@ -7,7 +7,7 @@ export {
   DEFAULT_LOCK_DURATION,
   FLOW_CHILD_JOB_OPTIONS,
 } from './config/bullmq.config';
-export { RETENTION_RULES } from './config/retention.config';
+export { RETENTION_RULES, storyKeepMaxAgeMs } from './config/retention.config';
 export type {
   RetentionRule,
   RetentionCascade,

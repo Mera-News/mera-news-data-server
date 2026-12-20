@@ -381,6 +381,10 @@ LOCAL_SCHEDULES=true
 # Lowest score a topic match may have. Pick yours in step 12.
 VECTOR_MIN_SCORE=0.78
 
+# Your vector index has createdAt as a filter field (the worker creates it so, and so does
+# the manual route in step 5), so topic searches keep their time window inside the search.
+VECTOR_SEARCH_CREATED_AT_FILTER=true
+
 # Name your install and a way to reach you, so publishers know who fetches their feeds.
 FEED_FETCH_USER_AGENT="my-news-server (contact: me@example.com)"
 
@@ -407,7 +411,8 @@ The settings this guide uses:
 | `EMBEDDING_MODEL` | with `openai-compatible` | | all | The model name the server knows. |
 | `EMBEDDING_API_KEY` | no | | all | Sent as a bearer token when set. |
 | `EMBEDDING_DIMS` | no | `768` | all | The vector size your model makes. |
-| `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. |
+| `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. With Jina, a followed story keeps matches 0.04 lower when the article holds two of the story's words (its one word when it has only one). |
+| `VECTOR_SEARCH_CREATED_AT_FILTER` | no | `true` | worker, news API | Keeps a topic search's time window inside the vector search. Set `false` only for an older vector index without `createdAt` as a filter field; the worker and [the manual route](#create-the-indexes-by-hand) create it with one. |
 | `TRANSLATION_PROVIDER` | no | `gemini` | worker | `gemini` or `none`. (`routed` is an advanced mode not covered here; `fake` is for tests.) |
 | `GEMINI_API_KEY` | with `gemini` | | worker | Your Gemini key. |
 | `NEWS_API_OPEN` | no | `false` | news API | `true` answers without a key. |

@@ -4,6 +4,7 @@ import type {
   StoryPlace,
   StoryPlaceLevel,
 } from '@mera/shared/story-names/story-names.port';
+import { placeNameMatcher } from './place-names';
 
 /**
  * A followed story is its topic match plus two gates: where it happens (the
@@ -53,29 +54,11 @@ export function cleanStoryPlace(raw: unknown): StoryPlace | null {
   return { level, name, code: clean(p.code).toUpperCase(), names };
 }
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+type PlaceMatcher = (text: ArticleMatchText) => boolean;
 
-/**
- * One pattern per spelling. A short all-capitals spelling ("EU", "NYC")
- * matches only in capitals, so "eu" inside another language's words does not.
- */
-function placePatterns(place: StoryPlace): RegExp[] {
-  return [place.name, ...place.names].map((n) => {
-    const caseSensitive = n.length <= 3 && n === n.toUpperCase();
-    return new RegExp(
-      `(?<![\\p{L}\\p{N}])${escapeRegExp(n)}(?![\\p{L}\\p{N}])`,
-      caseSensitive ? 'u' : 'iu',
-    );
-  });
-}
-
-/** True when the article's title or description names the place. */
-function namesPlace(patterns: RegExp[], text: ArticleMatchText): boolean {
-  const hay = [text.titleEn, text.descriptionEn, text.titleOriginal]
-    .filter((t): t is string => typeof t === 'string' && t.length > 0)
-    .join('\u0001');
-  return patterns.some((p) => p.test(hay));
-}
+/** Every spelling of the place, over the article's titles and description. */
+const placeMatcher = (place: StoryPlace): PlaceMatcher =>
+  placeNameMatcher([place.name, ...place.names], true);
 
 export interface StoryPlaceArticle {
   geoTags: {
@@ -108,7 +91,7 @@ export const isAddressTag = (t: { source?: string }): boolean =>
 export function placeStanding(
   place: StoryPlace,
   article: StoryPlaceArticle,
-  patterns: RegExp[] = placePatterns(place),
+  namesIt: PlaceMatcher = placeMatcher(place),
 ): PlaceStanding {
   if (place.level === 'anywhere') return 'in';
   const spellings = new Set(
@@ -127,7 +110,7 @@ export function placeStanding(
   if (article.geoTags.some((t) => isAddressTag(t) && hits(t))) return 'in';
   const eventTags = article.geoTags.filter((t) => !isAddressTag(t));
   if (eventTags.length > 0) return eventTags.some(hits) ? 'in' : 'out';
-  if (namesPlace(patterns, article.text)) return 'in';
+  if (namesIt(article.text)) return 'in';
   if (place.level === 'country') {
     const alpha3 = place.code ? CountryCodeMapper.toAlpha3(place.code) : null;
     return alpha3 !== null && article.publisherCountry === alpha3
@@ -137,13 +120,13 @@ export function placeStanding(
   return place.level === 'bloc' ? 'out' : 'ask';
 }
 
-/** `placeStanding` for many articles, building the patterns once. */
+/** `placeStanding` for many articles, building the matcher once. */
 export function placeStandings(
   place: StoryPlace,
   articles: StoryPlaceArticle[],
 ): PlaceStanding[] {
-  const patterns = placePatterns(place);
-  return articles.map((a) => placeStanding(place, a, patterns));
+  const namesIt = placeMatcher(place);
+  return articles.map((a) => placeStanding(place, a, namesIt));
 }
 
 /** The topic text as the check cache keys it: case, spacing and form folded. */

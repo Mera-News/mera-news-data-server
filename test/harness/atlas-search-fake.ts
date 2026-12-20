@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { embeddingDims } from '../../libs/mera-shared/src/embedding-provider/embedding-config';
 import {
   NEWS_ARTICLE_COLLECTION,
+  TEXT_INDEX_NAME,
   retrievalIndexDefinition,
   textIndexDefinition,
 } from '../../libs/mera-models/src/search-index/retrieval-index';
@@ -62,7 +63,7 @@ const COMPARISON_OPERATORS = new Set([
   '$exists',
   '$not',
 ]);
-const FORBIDDEN_STAGES = ['$search', '$searchMeta', '$listSearchIndexes'];
+const FORBIDDEN_STAGES = ['$searchMeta', '$listSearchIndexes'];
 // `$meta` kinds that only a search index produces. Other kinds (textScore,
 // randVal, ...) are plain MongoDB and pass through.
 const SEARCH_META = new Set([
@@ -295,16 +296,141 @@ async function rewrite(
   });
 }
 
-export function installAtlasSearchFake(): {
+// The text index's mapped string fields: the only paths a phrase may name.
+const TEXT_PATHS = new Set(
+  Object.entries(
+    (
+      textIndexDefinition().definition as {
+        mappings: { fields: Record<string, { type: string }> };
+      }
+    ).mappings.fields,
+  )
+    .filter(([, f]) => f.type === 'string')
+    .map(([path]) => path),
+);
+
+/** Word tokens as the standard tokenizer splits them, lower-cased. No stemming. */
+const tokens = (text: unknown) =>
+  typeof text === 'string'
+    ? text
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean)
+    : [];
+
+const containsRun = (hay: string[], run: string[]) =>
+  run.length > 0 && hay.some((_, i) => run.every((w, j) => hay[i + j] === w));
+
+function onlyKeys(o: Record<string, unknown>, keys: string[], what: string) {
+  for (const k of Object.keys(o))
+    if (!keys.includes(k)) refuse(`${what} key "${k}" is not supported`);
+}
+
+/**
+ * `$search` in one shape only: `compound.should` of exact `phrase`s (slop 0)
+ * over mapped string fields, a `createdAt` range filter, and a newest-first
+ * sort. Every other operator is refused.
+ */
+async function rewriteSearch(
+  aggregate: mongoose.Aggregate<unknown>,
+  searches: string[][],
+) {
+  const pipeline = aggregate.pipeline() as Pipeline;
+  const model = aggregate.model() as mongoose.Model<unknown> | undefined;
+  if (!model) refuse('an aggregate with $search must be bound to a model');
+  const stage: unknown = pipeline[0].$search;
+  if (!isPlainObject(stage)) refuse('$search must be an object');
+  onlyKeys(stage, ['index', 'compound', 'sort'], '$search');
+  if (
+    stage.index !== TEXT_INDEX_NAME ||
+    model.collection.collectionName !== NEWS_ARTICLE_COLLECTION
+  )
+    refuse(`index ${JSON.stringify(stage.index)} is not defined here`);
+  if (JSON.stringify(stage.sort) !== JSON.stringify({ createdAt: -1 }))
+    refuse('only a { createdAt: -1 } sort is supported');
+  const compound = stage.compound;
+  if (!isPlainObject(compound)) refuse('only compound is supported');
+  onlyKeys(compound, ['should', 'filter', 'minimumShouldMatch'], 'compound');
+  if (compound.minimumShouldMatch !== 1) refuse('minimumShouldMatch must be 1');
+  const should = compound.should;
+  if (!Array.isArray(should) || should.length === 0)
+    refuse('should needs a non-empty array');
+  const phrases = should.map((clause: unknown) => {
+    if (!isPlainObject(clause) || !isPlainObject(clause.phrase))
+      refuse('only phrase is supported in should');
+    const phrase = clause.phrase;
+    onlyKeys(phrase, ['query', 'path'], 'phrase');
+    if (typeof phrase.query !== 'string') refuse('phrase query must be text');
+    const paths = (
+      Array.isArray(phrase.path) ? phrase.path : [phrase.path]
+    ) as string[];
+    for (const p of paths)
+      if (!TEXT_PATHS.has(p))
+        refuse(`path ${JSON.stringify(p)} is not a mapped string field`);
+    return { query: phrase.query, run: tokens(phrase.query), paths };
+  });
+  const createdAt: Record<string, Date> = {};
+  for (const f of (compound.filter ?? []) as unknown[]) {
+    if (!isPlainObject(f) || !isPlainObject(f.range))
+      refuse('only range is supported in filter');
+    const { path, ...bounds } = f.range;
+    if (path !== 'createdAt') refuse('range is supported on createdAt only');
+    for (const [op, v] of Object.entries(bounds)) {
+      if (!['gte', 'lte', 'gt', 'lt'].includes(op) || !(v instanceof Date))
+        refuse(`range ${op} must compare to a date`);
+      createdAt[`$${op}`] = v;
+    }
+  }
+  const docs = await model.collection
+    .find(Object.keys(createdAt).length > 0 ? { createdAt } : {})
+    .sort({ createdAt: -1, _id: -1 })
+    .project<Record<string, unknown>>({
+      _id: 1,
+      ...Object.fromEntries([...TEXT_PATHS].map((p) => [p, 1])),
+    })
+    .toArray();
+  const ids = docs
+    .filter((doc) =>
+      phrases.some((p) =>
+        p.paths.some((path) => containsRun(tokens(doc[path]), p.run)),
+      ),
+    )
+    .map((doc) => doc._id);
+  searches.push(phrases.map((p) => p.query));
+  pipeline.splice(
+    0,
+    1,
+    { $match: { _id: { $in: ids } } },
+    { $set: { __fakeRank: { $indexOfArray: [{ $literal: ids }, '$_id'] } } },
+    { $sort: { __fakeRank: 1 } },
+    { $unset: '__fakeRank' },
+  );
+}
+
+export interface AtlasSearchFake {
   calls: VectorSearchCall[];
+  /** The phrase queries of every `$search`, in order. */
+  searches: string[][];
+  /** When set, every `$search` throws it, as a timed-out read does. */
+  searchError?: Error;
   uninstall(): void;
-} {
+}
+
+export function installAtlasSearchFake(): AtlasSearchFake {
   if (installed) throw new Error('atlas-search-fake: already installed');
   // Always re-applied with the aggregate as `this`.
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const original = mongoose.Aggregate.prototype.exec;
   const calls: VectorSearchCall[] = [];
   installed = original;
+  const fake: AtlasSearchFake = {
+    calls,
+    searches: [],
+    uninstall() {
+      mongoose.Aggregate.prototype.exec = original;
+      installed = undefined;
+    },
+  };
 
   mongoose.Aggregate.prototype.exec = async function (
     this: mongoose.Aggregate<unknown>,
@@ -318,6 +444,12 @@ export function installAtlasSearchFake(): {
           refuse(`${forbidden} is not supported`);
       }
     }
+    const searchAt = pipeline.findIndex((s) => keys(s).includes('$search'));
+    if (searchAt > 0) refuse('$search must be the first stage');
+    if (searchAt === 0) {
+      if (fake.searchError) throw fake.searchError;
+      await rewriteSearch(this, fake.searches);
+    }
     const at = pipeline.findIndex((s) => keys(s).includes('$vectorSearch'));
     if (at > 0) refuse('$vectorSearch must be the first stage');
     const hasScore = scanMeta(pipeline);
@@ -330,13 +462,7 @@ export function installAtlasSearchFake(): {
     return original.apply(this, args) as Promise<unknown>;
   } as Exec;
 
-  return {
-    calls,
-    uninstall() {
-      mongoose.Aggregate.prototype.exec = original;
-      installed = undefined;
-    },
-  };
+  return fake;
 }
 
 export const searchIndexError = (message: string, code: number) =>

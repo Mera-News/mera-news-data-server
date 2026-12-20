@@ -63,6 +63,7 @@ describe('retrieval tiers', () => {
     const source = await seedSource(api.connection);
     const top = await seedArticle(api.connection, {
       source,
+      createdAt: hoursAgo(2),
       vector: vectorWithScore(topic, 1.0),
     });
     const second = await seedArticle(api.connection, {
@@ -83,7 +84,8 @@ describe('retrieval tiers', () => {
       insecure: true,
       vector: vectorWithScore(topic, 1.0),
     });
-    return [top.toString(), second.toString()];
+    // Newest first, whatever the score.
+    return [second.toString(), top.toString()];
   }
 
   it('cold path returns scored fresh secure articles and stores one anonymous topic row', async () => {
@@ -95,8 +97,8 @@ describe('retrieval tiers', () => {
     expect(res.body.errors).toBeUndefined();
     const [result] = res.body.data!.articleIdsForPersona.topicResults;
     expect(result.articleIds).toEqual(expected);
-    expect(result.matchMeta[0].vectorScore).toBeCloseTo(1.0, 3);
-    expect(result.matchMeta[1].vectorScore).toBeCloseTo(0.9, 3);
+    expect(result.matchMeta[0].vectorScore).toBeCloseTo(0.9, 3);
+    expect(result.matchMeta[1].vectorScore).toBeCloseTo(1.0, 3);
 
     const rows = await api.connection.collection('user-topic').find().toArray();
     expect(rows).toHaveLength(1);
@@ -126,12 +128,13 @@ describe('retrieval tiers', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
-  it('warm path orders links by confidence then id, with no search and no score', async () => {
+  it('warm path orders links newest first then id, with no search and no score', async () => {
     const topic = 'Warm topic';
     const source = await seedSource(api.connection);
+    const tie = hoursAgo(2);
     const a = await seedArticle(api.connection, { source });
-    const b = await seedArticle(api.connection, { source });
-    const c = await seedArticle(api.connection, { source });
+    const b = await seedArticle(api.connection, { source, createdAt: tie });
+    const c = await seedArticle(api.connection, { source, createdAt: tie });
     const old = await seedArticle(api.connection, {
       source,
       createdAt: hoursAgo(25),
@@ -147,7 +150,8 @@ describe('retrieval tiers', () => {
 
     expect(res.body.errors).toBeUndefined();
     const [result] = res.body.data!.articleIdsForPersona.topicResults;
-    expect(result.articleIds).toEqual([a, b, c].map(String));
+    // Confidence plays no part; the larger id breaks the tie.
+    expect(result.articleIds).toEqual([a, c, b].map(String));
     expect(result.articleIds).not.toContain(old.toString());
     expect(result.matchMeta.map((m) => m.vectorScore)).toEqual([
       null,

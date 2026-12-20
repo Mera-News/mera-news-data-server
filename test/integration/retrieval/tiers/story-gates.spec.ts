@@ -435,14 +435,15 @@ describe('followed-story place and subject gates', () => {
     expect(await resolve(text)).toEqual([inside]);
   });
 
-  it('a loose topic is never gated', async () => {
+  it('a loose topic gets no article check, and its place only in the background', async () => {
     const text = 'Cycling in the Netherlands';
     const ids = await warmTopic(text, [
       { title: 'Bike lanes in Ghent', country: 'BEL' },
     ]);
 
+    // Unfiltered while the place is generated; the country filter applies once it is stored.
     expect(await resolve(text, false)).toEqual(Object.values(ids));
-    expect(gen.placeCalls).toEqual([]);
+    expect(gen.placeCalls).toEqual([text]);
     expect(gen.checked).toEqual([]);
   });
 

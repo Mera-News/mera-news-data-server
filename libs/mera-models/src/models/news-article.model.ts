@@ -204,6 +204,13 @@ export class NewsArticle {
   @Prop({ required: false })
   ingestedAt?: Date;
 
+  // Set by the topic linker when it links this article to a topic a followed
+  // story asked for recently. Such an article is swept at the story keep age
+  // instead of 48h (RETENTION_RULES). Never cleared; no index (the sweep
+  // selects on `createdAt`).
+  @Prop({ required: false })
+  story_kept?: boolean;
+
   // --- v3 Mongo retry ledger (replaces per-item Kafka DLQs) ---
   // Jobs stamp per-stage status on the doc; the ingest job queries for
   // `*_status: 'failed'` each run and re-enqueues those docs.

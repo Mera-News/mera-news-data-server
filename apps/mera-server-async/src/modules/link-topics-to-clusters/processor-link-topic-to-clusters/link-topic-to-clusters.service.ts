@@ -17,11 +17,12 @@ import {
   ClusterArticleLink,
   ClusterArticleLinkDocument,
 } from '@mera/models/models/cluster-article-link.model';
-import { ArticleSearchService } from '../../shared-utilities/article-search/article-search.service';
 import {
-  TOPIC_LINKING_LIMIT,
-  TOPIC_LINKING_NUM_CANDIDATES,
-} from '../../../constants';
+  NewsArticle,
+  NewsArticleDocument,
+} from '@mera/models/models/news-article.model';
+import { storyKeepMaxAgeMs } from '@mera/shared';
+import { ArticleSearchService } from '../../shared-utilities/article-search/article-search.service';
 
 export interface LinkTopicToClusterResult {
   success: boolean;
@@ -45,6 +46,8 @@ export class LinkTopicToClusterService {
     private readonly topicArticleLinkModel: Model<TopicArticleLinkDocument>,
     @InjectModel(ClusterArticleLink.name)
     private readonly clusterArticleLinkModel: Model<ClusterArticleLinkDocument>,
+    @InjectModel(NewsArticle.name)
+    private readonly newsArticleModel: Model<NewsArticleDocument>,
     private readonly articleSearchService: ArticleSearchService,
   ) {}
 
@@ -69,14 +72,10 @@ export class LinkTopicToClusterService {
     }
 
     try {
-      // Vector search: find articles semantically similar to this topic
+      // Every article above the floor in the last 24 hours.
       const searchResults =
         await this.articleSearchService.searchArticlesForTopic(
           topic.news_topic_embed,
-          {
-            vectorSearchLimit: TOPIC_LINKING_LIMIT,
-            vectorSearchNumCandidates: TOPIC_LINKING_NUM_CANDIDATES,
-          },
         );
 
       if (searchResults.length === 0) {
@@ -101,9 +100,23 @@ export class LinkTopicToClusterService {
         (r) => new Types.ObjectId(r.articleId),
       );
 
-      // Create TopicArticleLink documents via bulkWrite (upsert for idempotency)
-      if (articleIds.length > 0) {
-        const articleLinkOps = articleIds.map((articleId) => ({
+      // Write only links the topic does not hold yet: a run finds most of the
+      // previous run's matches again, and an upsert per match would cost a
+      // write per match per hour. Still an upsert, for a concurrent run.
+      const linked = new Set(
+        (
+          await this.topicArticleLinkModel
+            .find({ topicId: topicObjectId, articleId: { $in: articleIds } })
+            .select('articleId')
+            .lean()
+            .exec()
+        ).map((l) => l.articleId.toString()),
+      );
+      const newArticleIds = articleIds.filter(
+        (id) => !linked.has(id.toString()),
+      );
+      if (newArticleIds.length > 0) {
+        const articleLinkOps = newArticleIds.map((articleId) => ({
           updateOne: {
             filter: { topicId: topicObjectId, articleId },
             update: {
@@ -117,6 +130,20 @@ export class LinkTopicToClusterService {
           },
         }));
         await this.topicArticleLinkModel.bulkWrite(articleLinkOps);
+      }
+
+      // A followed story asked for this text recently: keep what it matches past
+      // 48h. Every match, not only the new links, since the follow may be newer
+      // than the links.
+      const storyAt = topic.story_requested_at?.getTime();
+      if (
+        storyAt !== undefined &&
+        storyAt >= Date.now() - storyKeepMaxAgeMs()
+      ) {
+        await this.newsArticleModel.updateMany(
+          { _id: { $in: articleIds }, story_kept: { $ne: true } },
+          { $set: { story_kept: true } },
+        );
       }
 
       // Get clusters that contain these articles via ClusterArticleLink
@@ -146,9 +173,21 @@ export class LinkTopicToClusterService {
         }
       }
 
-      // Create TopicClusterLink documents via bulkWrite (upsert for idempotency)
-      if (clusterIds.length > 0) {
-        const clusterLinkOps = clusterIds.map((clusterId) => ({
+      // As for the article links: only clusters not linked yet.
+      const linkedClusters = new Set(
+        (
+          await this.topicClusterLinkModel
+            .find({ topicId: topicObjectId, clusterId: { $in: clusterIds } })
+            .select('clusterId')
+            .lean()
+            .exec()
+        ).map((l) => l.clusterId.toString()),
+      );
+      const newClusterIds = clusterIds.filter(
+        (id) => !linkedClusters.has(id.toString()),
+      );
+      if (newClusterIds.length > 0) {
+        const clusterLinkOps = newClusterIds.map((clusterId) => ({
           updateOne: {
             filter: { topicId: topicObjectId, clusterId },
             update: {
