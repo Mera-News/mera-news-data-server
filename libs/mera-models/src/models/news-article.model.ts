@@ -294,6 +294,11 @@ export class NewsArticle {
   // Write-once story id: the 24-hex `_id` of the story's seed article (an
   // article that starts a story carries its own `_id`). String, not ObjectId:
   // the projector writes it in a pipeline update, which Mongoose never casts.
+  @Field(() => String, {
+    nullable: true,
+    description:
+      "The story this article belongs to: the 24-hex id of the story's first article, assigned once at ingest (the first article carries its own id). Copies of one report share it. Null when the article was stored before the field or was never assigned.",
+  })
   @Prop({ type: String, required: false })
   story_key?: string;
 

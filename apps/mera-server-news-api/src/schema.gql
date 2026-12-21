@@ -205,6 +205,11 @@ type NewsArticle {
   clusterConfidence: Float
 
   """
+  The article's cluster memberships from the newest complete clustering generation, the same as clusterMembershipsForArticles. Empty when the article is in no cluster, or while a regroup leaves its membership unknown.
+  """
+  clusters: [ClusterMembership!]!
+
+  """
   What the item is, from its media type, link path, categories or title: video, audio, podcast, live or opinion. Null for an ordinary article.
   """
   content_kind: String
@@ -231,6 +236,11 @@ type NewsArticle {
   publicationSource: PublicationSource
   publicationSourceId: ID!
   source_uri: String!
+
+  """
+  The story this article belongs to: the 24-hex id of the story's first article, assigned once at ingest (the first article carries its own id). Copies of one report share it. Null when the article was stored before the field or was never assigned.
+  """
+  story_key: String
   title: String!
   title_en: String
   title_en_internal_only: String @deprecated(reason: "Use title_en instead. Superseded by the v3 pipeline.")

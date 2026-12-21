@@ -49,6 +49,7 @@ import {
 import { newsApiOpen, openRateLimit } from './open-mode';
 import { CanonicalTopicsResolver } from './modules/canonical-topics.resolver';
 import { NewsClusterArticlesResolver } from './modules/news-cluster-articles.resolver';
+import { NewsArticleClustersResolver } from './modules/news-article-clusters.resolver';
 import { NewsSearchResolver } from './modules/news-search.resolver';
 import { WorldHeadlinesResolver } from './modules/world-headlines.resolver';
 import { PublicationProfileService } from '@mera/news-core/publication-profile/publication-profile.service';
@@ -281,6 +282,7 @@ export class NewsApiModule {
         PublicSourceResolver,
         ArticleSourceUriResolver,
         NewsClusterArticlesResolver,
+        NewsArticleClustersResolver,
         WorldHeadlinesResolver,
         WorldHeadlinesService,
         NewsSearchResolver,

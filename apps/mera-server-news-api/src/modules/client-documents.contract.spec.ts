@@ -20,6 +20,7 @@ import {
   InternalNewsResolver,
 } from './internal-news.resolver';
 import { NewsClusterArticlesResolver } from './news-cluster-articles.resolver';
+import { NewsArticleClustersResolver } from './news-article-clusters.resolver';
 import { NewsSearchResolver } from './news-search.resolver';
 import { WorldHeadlinesResolver } from './world-headlines.resolver';
 import { CanonicalTopicsResolver } from './canonical-topics.resolver';
@@ -92,6 +93,7 @@ describe('client and app news documents against the news API schema', () => {
           InternalNewsPublisherFieldResolver,
           PublicSourceResolver,
           NewsClusterArticlesResolver,
+          NewsArticleClustersResolver,
           WorldHeadlinesResolver,
           NewsSearchResolver,
           CanonicalTopicsResolver,

@@ -124,6 +124,7 @@ function newsArticle(store: Store, a: ArticleFull) {
   return {
     _id: a.id,
     article_url: a.article_url,
+    clusters: [],
     createdAt: a.created_at,
     description: a.description ?? '',
     description_en: a.description,
@@ -133,6 +134,7 @@ function newsArticle(store: Store, a: ArticleFull) {
     publicationSource: feed ? publicationSource(feed) : null,
     publicationSourceId: a.feed_id,
     source_uri: feed?.feed_url ?? '',
+    story_key: a.story_key,
     title: a.title,
     title_en: a.title,
     type: 'rss-feed',

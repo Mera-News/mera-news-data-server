@@ -153,6 +153,10 @@ describe('the contract with the full server', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(limit.result.data)), { articlesForTopicsByIds: { dailyLimitReached: false, articles: [{ vector_sidecar_packed: null, clusters: [] }] } });
     const country = await run('GetArticlesForCountry');
     assert.equal(country.articlesForCountry.articles[0]._id, articleId);
+    const ids = await runQuery(schema, { store, embedder }, { query: `{ articleById(id: "${articleId}") { story_key clusters { clusterId } } }` });
+    const byId = (ids.result.data as any).articleById;
+    assert.equal(typeof byId.story_key, 'string');
+    assert.deepEqual(byId.clusters, []);
     for (const name of ['GetArticlesForPublisher', 'GetArticlesForPublisherNoOrder']) {
       const found = (await run(name)).articlesForPublisher;
       assert.equal(found.articles[0]._id, articleId, name);
