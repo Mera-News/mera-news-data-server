@@ -1,16 +1,19 @@
 import { type ConfigReader } from '../config/env-choice';
 import {
   isCalibratedEmbedding,
+  storyMinScore,
   vectorMinScore,
 } from '../embedding-provider/embedding-config';
 
 /**
- * Score floors for topic and followed-story matches, all counted from
- * `VECTOR_MIN_SCORE` (the base, 0.78 by default).
+ * Score floors for topic and followed-story matches. Topics use
+ * `VECTOR_MIN_SCORE` (the base, 0.78 by default); a followed story uses
+ * `STORY_MIN_SCORE` when set, else the base, so a deployment can fetch more
+ * candidates for topics without loosening its followed stories.
  *
  * On the calibrated model, measured against labelled matches:
- * - a followed story keeps a match at the base or above, or down to
- *   `base - 0.04` when the article holds two of the story's distinctive
+ * - a followed story keeps a match at its floor or above, or down to
+ *   `floor - 0.04` when the article holds two of the story's distinctive
  *   words, or its one word when it has only one (the same relevant matches
  *   as a flat `base - 0.02`, with half the off-story ones);
  * - any other topic keeps a match at the base: its articles are read and
@@ -27,7 +30,7 @@ export interface TopicFloors {
   storyWords: number;
   /** Any other topic's floor. */
   topic: number;
-  /** The vector search floor: the lowest of the three. */
+  /** The vector search floor: the lowest of the floors. */
   search: number;
 }
 
@@ -39,11 +42,17 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function topicFloors(config: ConfigReader): TopicFloors {
   const base = vectorMinScore(config);
+  const story = storyMinScore(config);
   if (!isCalibratedEmbedding(config)) {
-    return { story: base, storyWords: base, topic: base, search: base };
+    return {
+      story,
+      storyWords: story,
+      topic: base,
+      search: Math.min(story, base),
+    };
   }
-  const storyWords = round(base - STORY_WORDS_OFFSET);
-  return { story: base, storyWords, topic: base, search: storyWords };
+  const storyWords = round(story - STORY_WORDS_OFFSET);
+  return { story, storyWords, topic: base, search: Math.min(storyWords, base) };
 }
 
 /**

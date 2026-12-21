@@ -1479,7 +1479,8 @@ export class ArticlesForTopicsService {
   /**
    * Classify-cache key. The strict key carries the story-names prompt version,
    * so answers filtered by older names (or by nothing) are never served after
-   * a bump, and its window in hours, since it answers more than the loose key. The
+   * a bump, its window in hours, since it answers more than the loose key, and its
+   * floor, so a changed `STORY_MIN_SCORE` drops cached answers. The
    * loose key carries the place-terms prompt version for the same reason.
    * Both carry `n2`, the newest-first order with the per-kind score floors,
    * so no answer cached under older rules is served.
@@ -1487,7 +1488,7 @@ export class ArticlesForTopicsService {
   private buildCacheKey(topicText: string, strict = false): string {
     const hash = createHash('sha256').update(topicText).digest('hex');
     return strict
-      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:n2:${hash}`
+      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:f${this.floors.story}:n2:${hash}`
       : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n2:${hash}`;
   }
 

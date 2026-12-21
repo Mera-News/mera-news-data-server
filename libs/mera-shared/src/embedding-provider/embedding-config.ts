@@ -59,3 +59,11 @@ export function vectorMinScore(config: ConfigReader): number {
   if (n > 1) throw new Error(`VECTOR_MIN_SCORE="${n}" must be at most 1`);
   return n;
 }
+
+/** `STORY_MIN_SCORE`, a followed story's own floor, between 0 and 1; unset means `VECTOR_MIN_SCORE`. */
+export function storyMinScore(config: ConfigReader): number {
+  const n = positiveNumber(config, 'STORY_MIN_SCORE');
+  if (n === null) return vectorMinScore(config);
+  if (n > 1) throw new Error(`STORY_MIN_SCORE="${n}" must be at most 1`);
+  return n;
+}

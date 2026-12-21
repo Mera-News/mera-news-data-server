@@ -412,6 +412,7 @@ The settings this guide uses:
 | `EMBEDDING_API_KEY` | no | | all | Sent as a bearer token when set. |
 | `EMBEDDING_DIMS` | no | `768` | all | The vector size your model makes. |
 | `VECTOR_MIN_SCORE` | no | `0.78` | worker, news API | Lowest score a topic match may have, above 0 and at most 1. With Jina, a followed story keeps matches 0.04 lower when the article holds two of the story's words (its one word when it has only one). |
+| `STORY_MIN_SCORE` | no | `VECTOR_MIN_SCORE` | worker, news API | A followed story's own floor, above 0 and at most 1, so topics can take more candidates than followed stories. The word band and the search reach down from the lower floor. |
 | `VECTOR_SEARCH_CREATED_AT_FILTER` | no | `true` | worker, news API | Keeps a topic search's time window inside the vector search. Set `false` only for an older vector index without `createdAt` as a filter field; the worker and [the manual route](#create-the-indexes-by-hand) create it with one. |
 | `TRANSLATION_PROVIDER` | no | `gemini` | worker | `gemini` or `none`. (`routed` is an advanced mode not covered here; `fake` is for tests.) |
 | `GEMINI_API_KEY` | with `gemini` | | worker | Your Gemini key. |

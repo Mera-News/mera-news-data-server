@@ -20,6 +20,25 @@ describe('topicFloors', () => {
     expect(topicFloors(config({ VECTOR_MIN_SCORE: '0.8' })).topic).toBe(0.8);
   });
 
+  it('gives a followed story its own floor when STORY_MIN_SCORE is set', () => {
+    const f = topicFloors(
+      config({ VECTOR_MIN_SCORE: '0.76', STORY_MIN_SCORE: '0.78' }),
+    );
+    expect(f).toEqual({
+      story: 0.78,
+      storyWords: 0.74,
+      topic: 0.76,
+      search: 0.74,
+    });
+    expect(keepsMatch(0.77, true, f, [], () => '')).toBe(false);
+    expect(keepsMatch(0.77, false, f, [], () => '')).toBe(true);
+    expect(
+      topicFloors(config({ VECTOR_MIN_SCORE: '0.8', STORY_MIN_SCORE: '0.9' }))
+        .search,
+    ).toBe(0.8);
+    expect(() => topicFloors(config({ STORY_MIN_SCORE: '1.2' }))).toThrow();
+  });
+
   it('uses the base for every kind on another model', () => {
     const f = topicFloors(
       config({

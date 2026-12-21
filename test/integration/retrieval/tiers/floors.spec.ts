@@ -203,3 +203,82 @@ describe('score floors per kind of topic (base 0.78)', () => {
     expect(await resolve(text)).toEqual([dutch, naming]);
   });
 });
+
+describe('a followed story on its own floor (topics 0.76, stories 0.78)', () => {
+  let api: NewsApi;
+  let fake: ReturnType<typeof installAtlasSearchFake>;
+  let source: SeededSource;
+
+  beforeAll(async () => {
+    fake = installAtlasSearchFake();
+    api = await bootNewsApi({
+      env: { VECTOR_MIN_SCORE: '0.76', STORY_MIN_SCORE: '0.78' },
+      override: (b) =>
+        b
+          .overrideProvider(STORY_NAMES_GENERATOR)
+          .useValue(new QuietGenerator()),
+    });
+  });
+  afterAll(async () => {
+    await api.close();
+    fake.uninstall();
+  });
+  beforeEach(async () => {
+    await api.resetDb();
+    source = await seedSource(api.connection);
+  });
+
+  const resolve = async (text: string, strictMatch: boolean) => {
+    const res = await api.gql<Result>(QUERY, {
+      query: { topics: [{ text, strictMatch }], limitPerTopic: 40 },
+    });
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data!.articleIdsForPersona.topicResults[0].articleIds;
+  };
+
+  const article = async (
+    title: string,
+    hours: number,
+    topic: string,
+    score: number,
+  ) =>
+    (
+      await seedArticle(api.connection, {
+        source,
+        createdAt: hoursAgo(hours),
+        vector: vectorWithScore(topic, score),
+        overrides: {
+          title,
+          title_en_internal_only: title,
+          description_en_internal_only: title,
+          geo_tags: [],
+        },
+      })
+    ).toString();
+
+  it('a fact topic keeps 0.77 while a followed story of the same text does not', async () => {
+    const text = 'Dutch housing prices';
+    const high = await article('Rents climb again', 1, text, 0.79);
+    const mid = await article('Mortgage rules change', 2, text, 0.77);
+    await article('Weather around Europe', 3, text, 0.75);
+    expect(await resolve(text, false)).toEqual([high, mid]);
+
+    const story = 'Amsterdam canal ring heritage';
+    await seedTopic(api.connection, story, {
+      must_match: [],
+      must_match_version: STORY_NAMES_PROMPT_VERSION,
+      story_place: null,
+      story_gates_version: STORY_GATES_VERSION,
+    });
+    const kept = await article('Late night in the city', 1, story, 0.79);
+    await article('Ferry timetable shifts', 2, story, 0.77);
+    const named = await article(
+      'Canal heritage plan for Amsterdam',
+      3,
+      story,
+      0.75,
+    );
+    await article('Canal heritage talk', 4, story, 0.73);
+    expect(await resolve(story, true)).toEqual([kept, named]);
+  });
+});
