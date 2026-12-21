@@ -703,7 +703,7 @@ Stored in your MongoDB Atlas database, which runs on MongoDB's servers:
 - Story groups, if a job of your own writes them, for 48 hours.
 - Article fingerprints (a record of each article address already seen), for 90 days, so an
   article is not stored twice.
-- Topics callers asked about, as anonymous shared rows, for 14 days after the last request.
+- Topics callers asked about, as anonymous shared rows, for 7 days after the last request.
 - Your feed list, its fetch history for 14 days, headline editions, the place and category
   tables you load, and a record of the embedding model your vectors were made with.
 - No reader accounts, and no request log with topics.

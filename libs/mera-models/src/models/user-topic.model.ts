@@ -53,7 +53,7 @@ export class UserTopic {
   // Needed because nothing links a user to a topic any more (no persona holds
   // topic ids), so lifetime is now purely
   // age-based: the `UserTopic` rule in RETENTION_RULES drops topics nobody has
-  // requested in 14 days (they regenerate via the cold path on next request).
+  // requested in 7 days (they regenerate via the cold path on next request).
   // `updatedAt` above cannot serve this purpose — the schema has no
   // `timestamps: true`, so it is stamped once at insert and never maintained.
   @Prop({ type: Date, default: Date.now, index: true })

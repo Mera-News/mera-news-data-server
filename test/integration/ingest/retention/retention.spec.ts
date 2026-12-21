@@ -108,4 +108,48 @@ describe('data retention sweep', () => {
         .countDocuments({ articleId: keptOld }),
     ).toBe(0);
   });
+  it('drops a topic nobody asked for in a week, and an unstamped one created over a week ago, with their links', async () => {
+    const { connection } = harness;
+    const topics = connection.model('UserTopic').collection;
+    const at = (days: number) => new Date(Date.now() - days * DAY);
+    const insert = async (text: string, doc: object) =>
+      (await topics.insertOne({ news_topic_text: text, ...doc })).insertedId;
+    const stale = await insert('stale', {
+      createdAt: at(30),
+      lastRequestedAt: at(8),
+    });
+    const recent = await insert('recent', {
+      createdAt: at(30),
+      lastRequestedAt: at(6),
+    });
+    const unstampedOld = await insert('unstamped-old', { createdAt: at(30) });
+    const unstampedNew = await insert('unstamped-new', { createdAt: at(2) });
+    const canonical = await insert('canonical', {
+      createdAt: at(30),
+      is_canonical: true,
+    });
+    for (const topicId of [stale, unstampedOld, recent]) {
+      await connection.model('TopicArticleLink').collection.insertOne({
+        topicId,
+        articleId: new Types.ObjectId(),
+      });
+    }
+
+    await harness.runJob(QueueName.DATA_RETENTION_SWEEP, {
+      onlyModels: ['UserTopic'],
+      skipOrphans: true,
+    });
+
+    const left = (
+      await topics.find({}, { projection: { _id: 1 } }).toArray()
+    ).map((d) => String(d._id));
+    expect(left.sort()).toEqual(
+      [recent, unstampedNew, canonical].map(String).sort(),
+    );
+    const links = connection.model('TopicArticleLink');
+    expect(
+      await links.countDocuments({ topicId: { $in: [stale, unstampedOld] } }),
+    ).toBe(0);
+    expect(await links.countDocuments({ topicId: recent })).toBe(1);
+  });
 });
