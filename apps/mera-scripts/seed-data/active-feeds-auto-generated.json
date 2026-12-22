@@ -60775,14 +60775,14 @@
           "is_valid": true,
           "validation_status": "valid",
           "category": "News (Nagamese)",
-          "language_code": "en",
-          "language_name": "English"
+          "language_code": "nag"
         }
       ],
       "publication_type": "newspaper",
       "categories": [
         "general_news"
-      ]
+      ],
+      "language": "nag"
     },
     {
       "publication_name": "Aajkaal",

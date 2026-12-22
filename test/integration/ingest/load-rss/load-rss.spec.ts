@@ -256,6 +256,52 @@ describe('load-rss command', () => {
       ).rejects.toThrow('--sync-delete');
     });
 
+    describe('publication language', () => {
+      const uri = 'https://hill.example.test/feed.xml';
+      // `undefined` leaves the key out of the file, as for most publications.
+      const load = async (language?: string) => {
+        writeFileSync(
+          join(dir, 'language.json'),
+          JSON.stringify({
+            IND: [
+              {
+                publication_name: 'Hill Post',
+                publication_website_uri: 'https://hill.example.test',
+                language,
+                publication_rss_feed_uris: [{ uri }],
+              },
+            ],
+          }),
+        );
+        await run({ file: 'language.json' });
+        return (await sources.findOne({ feed_url: uri }).lean())!;
+      };
+
+      it('stores it on a new feed', async () => {
+        expect((await load('nag')).language_override).toBe('nag');
+      });
+
+      it('adds it to a stored feed, keeps it, and removes it with the list', async () => {
+        expect(await load()).not.toHaveProperty('language_override');
+        const added = await load('nag');
+        expect(added.language_override).toBe('nag');
+        // An unchanged row is not written again.
+        expect((await load('nag')).updatedAt).toEqual(added.updatedAt);
+        expect(await load()).not.toHaveProperty('language_override');
+      });
+
+      it('warns about a value that is not a language code and ignores it', async () => {
+        const warnings = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation();
+        expect(await load('Nagamese')).not.toHaveProperty('language_override');
+        expect(warnings.mock.calls.map((c) => String(c[0]))).toContainEqual(
+          expect.stringContaining('"Nagamese"'),
+        );
+        warnings.mockRestore();
+      });
+    });
+
     describe('private feed addresses', () => {
       const PRIVATE_SEED = {
         GBR: [

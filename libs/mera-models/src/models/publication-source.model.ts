@@ -46,6 +46,10 @@ export class PublicationSource {
   @Prop()
   detected_language_code?: string;
 
+  /** A language the detector doesn't know, set in the feed list; it beats detection. */
+  @Prop()
+  language_override?: string;
+
   @Field()
   @Prop({ required: true })
   country_code!: string;

@@ -39,6 +39,8 @@ interface PublicationEntry {
    */
   publication_type?: string;
   categories?: string[];
+  /** A language the detector doesn't know, stored on each feed to beat detection. */
+  language?: string;
   /**
    * The publisher's own subscribe/pricing page, or an explicit `null` meaning
    * "checked, there is no consumer subscription product". BOTH are values.
@@ -230,6 +232,16 @@ export class NewsFeedListOfCountriesService {
             const categories = coercePublicationCategories(
               publication.categories,
             );
+            const { language: listed } = publication;
+            const language =
+              typeof listed === 'string' && /^[a-z]{2,3}$/.test(listed)
+                ? listed
+                : undefined;
+            if (listed !== undefined && !language) {
+              this.logger.warn(
+                `Ignoring language "${String(listed)}" of ${publication.publication_name} (${countryCode}): not a 2 or 3 letter code`,
+              );
+            }
             const publisherTaxonomy: Record<string, unknown> = {
               ...(publicationType ? { publication_type: publicationType } : {}),
               ...(categories ? { categories } : {}),
@@ -364,10 +376,21 @@ export class NewsFeedListOfCountriesService {
                     setFields.categories = categories;
                   }
 
-                  if (Object.keys(setFields).length > 0) {
+                  if (language && existingFeed.language_override !== language) {
+                    setFields.language_override = language;
+                  }
+                  const dropLanguage =
+                    !language && !!existingFeed.language_override;
+
+                  if (Object.keys(setFields).length > 0 || dropLanguage) {
                     await this.publicationSourceModel.updateOne(
                       { _id: existingFeed._id },
-                      { $set: setFields },
+                      {
+                        $set: setFields,
+                        ...(dropLanguage
+                          ? { $unset: { language_override: 1 } }
+                          : {}),
+                      },
                     );
                     updatedCount++;
                   } else {
@@ -396,6 +419,7 @@ export class NewsFeedListOfCountriesService {
                     CountryCodeMapper.getCountryName(countryCode) ?? undefined,
                   category: category,
                   ...publisherTaxonomy,
+                  ...(language ? { language_override: language } : {}),
                   newsPublisherId: publisher._id,
                   gated: desiredGated,
                   is_active_codegen: desiredCodegenActive,
