@@ -10,9 +10,11 @@ import {
   type TranslationProvider,
 } from '@mera/shared';
 import { NewsArticle } from '@mera/models/models/news-article.model';
+import { TranslateArticleService } from '../../../../apps/mera-server-async/src/modules/sync-news/processor-translate-article/translate-article.service';
 import {
   bootAsyncApp,
   memoryRedisClient,
+  waitFor,
   type Harness,
 } from '../../../harness/boot';
 
@@ -67,6 +69,12 @@ describe('translate stage', () => {
   const provider = new RecordingProvider();
   const redis = memoryRedisClient();
   const redisKeys: string[] = [];
+  let broken: 'mGet' | 'set' | undefined;
+  const breakIf = (command: 'mGet' | 'set', key: string) => {
+    if (broken === command && key.includes('translation-text:')) {
+      throw new Error('redis down');
+    }
+  };
   let h: Harness;
   let lines: string[];
 
@@ -75,12 +83,14 @@ describe('translate stage', () => {
       { ttlMs: 60_000 },
       {
         ...redis,
-        mGet: (keys) => {
+        mGet: async (keys) => {
           redisKeys.push(...keys);
+          breakIf('mGet', keys[0]);
           return redis.mGet(keys);
         },
-        set: (key, value, options) => {
+        set: async (key, value, options) => {
           redisKeys.push(key);
+          breakIf('set', key);
           return redis.set(key, value, options);
         },
       },
@@ -114,6 +124,7 @@ describe('translate stage', () => {
     Logger.overrideLogger(false);
     jest.restoreAllMocks();
     provider.reset();
+    broken = undefined;
   });
 
   const articles = () =>
@@ -124,6 +135,7 @@ describe('translate stage', () => {
   async function seed(
     text: { title: string; description: string },
     language: string,
+    publicationSourceId = new Types.ObjectId(),
   ): Promise<string> {
     const _id = new Types.ObjectId();
     await articles().collection.insertOne({
@@ -131,7 +143,7 @@ describe('translate stage', () => {
       ...text,
       original_language_code: language,
       article_url: `https://reuse.example.test/${_id.toString()}`,
-      publicationSourceId: new Types.ObjectId(),
+      publicationSourceId,
     });
     return _id.toString();
   }
@@ -171,6 +183,186 @@ describe('translate stage', () => {
 
       expect(provider.sent).toHaveLength(2);
       expect((await entry(german))?.original_language_code).toBe('de');
+    });
+  });
+
+  describe('identical text', () => {
+    const text = (name: string) => ({
+      title: `${name} ${GERMAN.title}`,
+      description: GERMAN.description,
+    });
+    const embedded = () =>
+      h.queues[QueueName.GENERATE_EMBEDDING_ARTICLE].jobs.flatMap(
+        (j) => (j.data as { articleIds: string[] }).articleIds,
+      );
+    const errorOf = async (id: string) =>
+      (await articles().findById(id).select('+translationError').lean())
+        ?.translationError;
+    /** Waits until the held provider has `count` calls and the other jobs are waiting. */
+    const settle = async (count: number) => {
+      await waitFor(() => Promise.resolve(provider.calls.length >= count));
+      await new Promise((r) => setTimeout(r, 200));
+    };
+
+    afterEach(() => {
+      const service = h.app.get(TranslateArticleService, { strict: false });
+      expect(
+        (service as unknown as { inFlight: Map<string, unknown> }).inFlight
+          .size,
+      ).toBe(0);
+    });
+
+    it('asks once for copies that arrive together, and both get the answer', async () => {
+      const a = await seed(text('A'), 'de');
+      const b = await seed(text('A'), 'de');
+      provider.hold();
+      const jobs = Promise.all([translate(a), translate(b)]);
+      await settle(1);
+      provider.release();
+      await jobs;
+
+      expect(provider.sent).toHaveLength(1);
+      expect((await entry(a))?.title_en_internal_only).toBe(
+        `EN ${text('A').title}`,
+      );
+      expect((await entry(b))?.title_en_internal_only).toBe(
+        `EN ${text('A').title}`,
+      );
+      expect(embedded().sort()).toEqual([a, b].sort());
+    });
+
+    it('reuses a stored translation for a later job, under its own article id', async () => {
+      const a = await seed(text('B'), 'de');
+      const b = await seed(text('B'), 'de');
+      await translate(a);
+      await translate(b);
+
+      expect(provider.sent).toHaveLength(1);
+      expect(await entry(b)).toMatchObject({
+        articleId: b,
+        title_en_internal_only: `EN ${text('B').title}`,
+        embedding_text_source: 'english_translation',
+      });
+      expect(lines.join('\n')).toMatch(
+        /translated=0 .*embed=1 reused=1 TranslateArticleService/,
+      );
+    });
+
+    it('sends two copies in one job as one item', async () => {
+      const a = await seed(text('C'), 'de');
+      const b = await seed(text('C'), 'de');
+      await translate(a, b);
+
+      expect(provider.sent).toHaveLength(1);
+      expect(embedded().sort()).toEqual([a, b].sort());
+    });
+
+    it('sends texts that differ in description or source language', async () => {
+      const a = await seed(text('D'), 'de');
+      const b = await seed(
+        { ...text('D'), description: `${GERMAN.description} Neu.` },
+        'de',
+      );
+      await translate(a, b);
+      expect(provider.sent).toHaveLength(2);
+
+      // The language set on a feed stands in for detection.
+      for (const language of ['de', 'nl']) {
+        const source = new Types.ObjectId();
+        await h.connection.collection('publication-source').insertOne({
+          _id: source,
+          language_override: language,
+          feed_url: `https://${language}.example.test/rss.xml`,
+        });
+        await translate(await seed(text('D2'), language, source));
+      }
+      expect(
+        provider.calls
+          .flat()
+          .slice(2)
+          .map((i) => i.sourceLang),
+      ).toEqual(['de', 'nl']);
+    });
+
+    it('fails the waiting copy with the owner, and asks again later', async () => {
+      const a = await seed(text('E'), 'de');
+      const b = await seed(text('E'), 'de');
+      provider.failures = 1;
+      provider.hold();
+      const jobs = Promise.all([translate(a), translate(b)]);
+      await settle(1);
+      provider.release();
+      await jobs;
+
+      const errors = [await errorOf(a), await errorOf(b)].sort();
+      expect(errors).toEqual([
+        'Translation error: provider down',
+        'Translation error: the same text failed in another job',
+      ]);
+      await translate(await seed(text('E'), 'de'));
+      expect(provider.sent).toHaveLength(2);
+    });
+
+    it('finishes jobs that wait on several others', async () => {
+      const x = text('X');
+      const y = text('Y');
+      const ids = await Promise.all([x, y, x, x, y].map((t) => seed(t, 'de')));
+      provider.hold();
+      const first = translate(ids[0]);
+      await settle(1);
+      const second = translate(ids[1], ids[2]);
+      await settle(2);
+      const third = translate(ids[3], ids[4]);
+      await new Promise((r) => setTimeout(r, 200));
+      provider.release();
+      await Promise.all([first, second, third]);
+
+      expect(provider.sent).toHaveLength(2);
+      expect(embedded().sort()).toEqual([...ids].sort());
+    });
+
+    it.each(['mGet', 'set'] as const)(
+      'still translates when Redis %s fails for stored translations',
+      async (command) => {
+        broken = command;
+        const id = await seed(text(`F-${command}`), 'de');
+        await translate(id);
+
+        expect((await entry(id))?.title_en_internal_only).toBeTruthy();
+        const warned = lines.filter((l) => l.includes('redis down'));
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).not.toContain(GERMAN.title);
+      },
+    );
+
+    it('leaves nothing waiting when the provider or the article write throws', async () => {
+      jest.spyOn(provider, 'translateBatch').mockImplementationOnce(() => {
+        throw new Error('thrown at once');
+      });
+      const a = await seed(text('H'), 'de');
+      await translate(a);
+      expect(await errorOf(a)).toBe('Translation error: thrown at once');
+
+      jest
+        .spyOn(h.app.get(ArticleCacheService, { strict: false }), 'setMany')
+        .mockRejectedValueOnce(new Error('cache write failed'));
+      await expect(translate(await seed(text('I'), 'de'))).rejects.toThrow(
+        'cache write failed',
+      );
+    });
+
+    it('keeps titles and article ids out of the Redis keys and values', async () => {
+      const id = await seed(text('G'), 'de');
+      await translate(id);
+
+      const keys = redisKeys.filter((k) => k.includes('translation-text:'));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(key).toMatch(/translation-text:[0-9a-f]{64}$/);
+      }
+      expect(redisKeys.join()).not.toContain('Stadtrat');
+      const [value] = await redis.mGet([keys[0]]);
+      expect(Object.keys(JSON.parse(value!) as object)).toEqual(['t', 'd']);
     });
   });
 });

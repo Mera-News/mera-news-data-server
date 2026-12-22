@@ -17,6 +17,7 @@
  * `embedding_text_source`, `translationSkipReason`). The MicroBatcher is gone —
  * chunking + Promise.allSettled + the bulkhead replace cross-job coalescing.
  */
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -34,6 +35,7 @@ import {
   LANGUAGE_DETECTOR,
   type LanguageDetector,
 } from '@mera/shared';
+import type { TranslationText } from '@mera/shared/cache/article-cache.service';
 import type { IPolicy } from 'cockatiel';
 import {
   NewsArticle,
@@ -57,12 +59,31 @@ export interface TranslateBatchResult {
   successIds: string[];
 }
 
+/** A hash, so no title or feed shows in a Redis key. */
+function textKey({ sourceLang, title, description }: TranslateInput): string {
+  const text = JSON.stringify([sourceLang, title, description]);
+  return `translation-text:${createHash('sha256').update(text).digest('hex')}`;
+}
+
+/** A text this job is translating for itself and for any copy that waits. */
+interface OwnedText {
+  key: string;
+  result: TranslationText | null;
+  resolve: (text: TranslationText | null) => void;
+}
+
 @Injectable()
 export class TranslateArticleService {
   private readonly logger = new Logger(TranslateArticleService.name);
   private readonly maxBatch: number;
   private readonly tokenBudget: number;
   private readonly policy: IPolicy;
+  // shortcut: the Map only joins copies inside one worker process, use a Redis
+  // lock if a second worker runs.
+  private readonly inFlight = new Map<
+    string,
+    Promise<TranslationText | null>
+  >();
 
   constructor(
     config: ConfigService,
@@ -253,76 +274,151 @@ export class TranslateArticleService {
       });
     }
 
-    // Chunk the non-English remainder per language at derived caps, then fire
-    // all chunks concurrently under the shared policy and settle ALL of them.
-    const chunks = this.buildChunks(toTranslate);
-    const settled = await Promise.allSettled(
-      chunks.map((chunk) =>
-        this.policy.execute(({ signal }) =>
-          this.provider.translateBatch(chunk, signal),
-        ),
-      ),
-    );
+    // An identical text is translated once: take a stored translation, wait for
+    // the job already translating it, or claim it for this job.
+    const keys = toTranslate.map(textKey);
+    let stored = new Map<string, TranslationText>();
+    try {
+      stored = await this.cache.getTranslations([...new Set(keys)]);
+    } catch (error) {
+      this.warnReuse('read', error);
+    }
 
-    settled.forEach((outcome, i) => {
-      const chunk = chunks[i];
-      if (outcome.status === 'rejected') {
-        // Whole chunk died (network/5xx after retries, breaker open, timeout).
-        // Confine the failure to this chunk's articles — the job lives on.
-        const message =
-          outcome.reason instanceof Error
-            ? outcome.reason.message
-            : String(outcome.reason);
-        for (const item of chunk) {
-          failureOps.push(
-            this.failureOp(item.id, `Translation error: ${message}`, now),
-          );
-        }
+    let reused = 0;
+    const addTranslation = (item: TranslateInput, text: TranslationText) => {
+      const entry: ArticleCacheEntry = {
+        articleId: item.id,
+        title_en_internal_only: text.t,
+        description_en_internal_only: text.d,
+        embedding_text_source: 'english_translation',
+        translationCompletedAt: nowIso,
+      };
+      // Same self-correction as the passthrough path. `item.sourceLang` is
+      // the per-article CLD3 result captured when this item was queued for
+      // translation ('unknown' means CLD3 itself failed — never write that).
+      const article = byId.get(item.id);
+      if (
+        item.sourceLang !== 'unknown' &&
+        item.sourceLang !== article?.original_language_code
+      ) {
+        entry.original_language_code = item.sourceLang;
+      }
+      cacheWrites.push(entry);
+      successIds.push(item.id);
+    };
+
+    // No await inside this loop: two jobs must not both claim one text.
+    const owned = new Map<string, OwnedText>();
+    const waiters: [TranslateInput, Promise<TranslationText | null>][] = [];
+    const toSend: TranslateInput[] = [];
+    toTranslate.forEach((item, i) => {
+      const key = keys[i];
+      const hit = stored.get(key);
+      if (hit) {
+        reused++;
+        addTranslation(item, hit);
         return;
       }
+      const pending = this.inFlight.get(key);
+      if (pending) {
+        waiters.push([item, pending]);
+        return;
+      }
+      const claim: OwnedText = { key, result: null, resolve: () => undefined };
+      this.inFlight.set(
+        key,
+        new Promise((resolve) => (claim.resolve = resolve)),
+      );
+      owned.set(item.id, claim);
+      toSend.push(item);
+    });
 
-      const outputs = outcome.value;
-      chunk.forEach((item, j) => {
-        const out = outputs[j];
-        if (!out || out.skipped || !out.title_en?.trim()) {
-          // Terminal content failure (safety block / id misalignment / empty)
-          // — must NOT flow downstream untranslated. An empty `title_en` from a
-          // provider that reported success is the same livelock as the
-          // no-title guard above, so it fails here rather than reaching the
-          // embedding stage as textless work.
-          failureOps.push(
-            this.failureOp(
-              item.id,
-              `Translation skipped: ${
-                out?.reason ?? (out ? 'empty title_en' : 'unknown')
-              }`,
-              now,
-            ),
-          );
+    try {
+      // Chunk the non-English remainder per language at derived caps, then fire
+      // all chunks concurrently under the shared policy and settle ALL of them.
+      const chunks = this.buildChunks(toSend);
+      const settled = await Promise.allSettled(
+        chunks.map((chunk) =>
+          this.policy.execute(({ signal }) =>
+            this.provider.translateBatch(chunk, signal),
+          ),
+        ),
+      );
+
+      settled.forEach((outcome, i) => {
+        const chunk = chunks[i];
+        if (outcome.status === 'rejected') {
+          // Whole chunk died (network/5xx after retries, breaker open, timeout).
+          // Confine the failure to this chunk's articles — the job lives on.
+          const message =
+            outcome.reason instanceof Error
+              ? outcome.reason.message
+              : String(outcome.reason);
+          for (const item of chunk) {
+            failureOps.push(
+              this.failureOp(item.id, `Translation error: ${message}`, now),
+            );
+          }
           return;
         }
-        translated++;
-        const entry: ArticleCacheEntry = {
-          articleId: item.id,
-          title_en_internal_only: out.title_en,
-          description_en_internal_only: out.description_en ?? '',
-          embedding_text_source: 'english_translation',
-          translationCompletedAt: nowIso,
-        };
-        // Same self-correction as the passthrough path. `item.sourceLang` is
-        // the per-article CLD3 result captured when this item was queued for
-        // translation ('unknown' means CLD3 itself failed — never write that).
-        const article = byId.get(item.id);
-        if (
-          item.sourceLang !== 'unknown' &&
-          item.sourceLang !== article?.original_language_code
-        ) {
-          entry.original_language_code = item.sourceLang;
-        }
-        cacheWrites.push(entry);
-        successIds.push(item.id);
+
+        const outputs = outcome.value;
+        chunk.forEach((item, j) => {
+          const out = outputs[j];
+          if (!out || out.skipped || !out.title_en?.trim()) {
+            // Terminal content failure (safety block / id misalignment / empty)
+            // — must NOT flow downstream untranslated. An empty `title_en` from
+            // a provider that reported success is the same livelock as the
+            // no-title guard above, so it fails here rather than reaching the
+            // embedding stage as textless work.
+            failureOps.push(
+              this.failureOp(
+                item.id,
+                `Translation skipped: ${
+                  out?.reason ?? (out ? 'empty title_en' : 'unknown')
+                }`,
+                now,
+              ),
+            );
+            return;
+          }
+          translated++;
+          const text = { t: out.title_en, d: out.description_en ?? '' };
+          owned.get(item.id)!.result = text;
+          addTranslation(item, text);
+        });
       });
-    });
+    } finally {
+      // Resolve before any wait below, so two jobs never wait on each other,
+      // and on a throw, so no job is left waiting.
+      const fresh = new Map<string, TranslationText>();
+      for (const { key, result, resolve } of owned.values()) {
+        resolve(result);
+        if (result) fresh.set(key, result);
+      }
+      try {
+        await this.cache.setTranslations(fresh);
+      } catch (error) {
+        this.warnReuse('write', error);
+      }
+      for (const { key } of owned.values()) this.inFlight.delete(key);
+    }
+
+    for (const [item, pending] of waiters) {
+      const text = await pending;
+      if (text) {
+        reused++;
+        addTranslation(item, text);
+      } else {
+        failureOps.push(
+          this.failureOp(
+            item.id,
+            'Translation error: the same text failed in another job',
+            now,
+          ),
+        );
+      }
+    }
 
     // Persist both sides. A throw here is a whole-job fault (Redis/Mongo
     // unreachable) → BullMQ retries; the idempotency check resumes from persisted truth.
@@ -337,7 +433,8 @@ export class TranslateArticleService {
     this.logger.log(
       `translate batch: requested=${requested} translated=${translated} ` +
         `passthrough=${passthrough} alreadyReady=${alreadyReady} ` +
-        `failed=${failed} missing=${missing} → embed=${successIds.length}`,
+        `failed=${failed} missing=${missing} → embed=${successIds.length} ` +
+        `reused=${reused}`,
     );
 
     return {
@@ -349,6 +446,14 @@ export class TranslateArticleService {
       missing,
       successIds,
     };
+  }
+
+  private warnReuse(step: 'read' | 'write', error: unknown): void {
+    this.logger.warn(
+      `Translation reuse ${step} failed (translating as usual): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 
   private detectArticleLanguage(

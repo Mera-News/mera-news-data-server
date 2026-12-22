@@ -85,6 +85,15 @@ export interface ArticleCacheServiceOptions {
 
 const KEY_PREFIX = 'article-cache:';
 
+/** Copies of one story are published within hours of each other. */
+const TRANSLATION_TTL_MS = 6 * 60 * 60 * 1000;
+
+/** A translated title and description, kept under a hash of the source text. */
+export interface TranslationText {
+  t: string;
+  d: string;
+}
+
 /** base64-encode a Float32 view of a plain number array. */
 export function encodeVector(vector: number[]): string {
   const f32 = Float32Array.from(vector);
@@ -155,9 +164,11 @@ export class ArticleCacheService {
 
   /** Build the on-wire key for an article id, honoring the env namespace. */
   key(articleId: string): string {
-    return this.namespace
-      ? `${this.namespace}:${KEY_PREFIX}${articleId}`
-      : `${KEY_PREFIX}${articleId}`;
+    return this.namespaced(`${KEY_PREFIX}${articleId}`);
+  }
+
+  private namespaced(key: string): string {
+    return this.namespace ? `${this.namespace}:${key}` : key;
   }
 
   private async ensureConnected(): Promise<void> {
@@ -208,6 +219,38 @@ export class ArticleCacheService {
       entries.map((entry) =>
         this.client.set(this.key(entry.articleId), this.serialize(entry), {
           PX: this.ttlMs,
+        }),
+      ),
+    );
+  }
+
+  /** MGET stored translations. Missing or unreadable values are misses. */
+  async getTranslations(keys: string[]): Promise<Map<string, TranslationText>> {
+    const result = new Map<string, TranslationText>();
+    if (keys.length === 0) return result;
+    await this.ensureConnected();
+    const values = await this.client.mGet(keys.map((k) => this.namespaced(k)));
+    values.forEach((raw, i) => {
+      if (!raw) return;
+      try {
+        const { t, d } = JSON.parse(raw) as TranslationText;
+        if (typeof t === 'string' && typeof d === 'string') {
+          result.set(keys[i], { t, d });
+        }
+      } catch {
+        // Unreadable: translate again.
+      }
+    });
+    return result;
+  }
+
+  async setTranslations(map: Map<string, TranslationText>): Promise<void> {
+    if (map.size === 0) return;
+    await this.ensureConnected();
+    await Promise.all(
+      [...map].map(([key, text]) =>
+        this.client.set(this.namespaced(key), JSON.stringify(text), {
+          PX: TRANSLATION_TTL_MS,
         }),
       ),
     );
