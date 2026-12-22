@@ -269,6 +269,16 @@ describe('load-rss command', () => {
         expect(await loaded()).not.toContain('https://old.example.test/0.xml');
       });
 
+      it('hands them to the file once it lists them', async () => {
+        await run({ file: 'custom-feeds.json' });
+        const [feed] = await loaded();
+        await sources.updateOne({ feed_url: feed }, { origin: 'form' });
+        await run({ file: 'custom-feeds.json' });
+        const row = await sources.findOne({ feed_url: feed }).lean();
+        expect(row).toBeTruthy();
+        expect(row!.origin).toBeUndefined();
+      });
+
       it('leaves them out of the more-than-half safety check', async () => {
         // 6 of 11 listed feeds would go: refused, however many form rows exist.
         await sources.create([...rows('old', 6), ...rows('form', 6, 'form')]);

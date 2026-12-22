@@ -379,17 +379,21 @@ export class NewsFeedListOfCountriesService {
                   if (language && existingFeed.language_override !== language) {
                     setFields.language_override = language;
                   }
-                  const dropLanguage =
-                    !language && !!existingFeed.language_override;
+                  const unset = {
+                    ...(!language && existingFeed.language_override
+                      ? { language_override: 1 as const }
+                      : {}),
+                    // The list has the feed now, so removing it there counts again.
+                    ...(existingFeed.origin ? { origin: 1 as const } : {}),
+                  };
+                  const drops = Object.keys(unset).length > 0;
 
-                  if (Object.keys(setFields).length > 0 || dropLanguage) {
+                  if (Object.keys(setFields).length > 0 || drops) {
                     await this.publicationSourceModel.updateOne(
                       { _id: existingFeed._id },
                       {
                         $set: setFields,
-                        ...(dropLanguage
-                          ? { $unset: { language_override: 1 } }
-                          : {}),
+                        ...(drops ? { $unset: unset } : {}),
                       },
                     );
                     updatedCount++;
