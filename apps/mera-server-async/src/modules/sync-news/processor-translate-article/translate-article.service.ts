@@ -44,6 +44,7 @@ import {
   PublicationSource,
   PublicationSourceDocument,
 } from '@mera/models/models/publication-source.model';
+import { detectDominantScript } from '../../shared-utilities/language-detection/language-detection.service';
 
 export interface TranslateBatchResult {
   requested: number;
@@ -215,7 +216,14 @@ export class TranslateArticleService {
           article.original_language_code,
         );
 
-      if (detected && detected.startsWith('en')) {
+      // Short items from English feeds are often under the detector's minimum
+      // length: with no detection, Latin text there counts as English.
+      const assumedEnglish =
+        !detected &&
+        /^en($|[-_])/i.test(article.original_language_code ?? '') &&
+        detectDominantScript(`${title} ${description}`)?.script === 'latin';
+
+      if (assumedEnglish || detected?.startsWith('en')) {
         passthrough++;
         const entry: ArticleCacheEntry = {
           articleId: id,
@@ -229,7 +237,7 @@ export class TranslateArticleService {
         // reliable than the per-batch/feed-declared code stamped at ingest
         // (e.g. an `en*` RSS feed declaration leaking onto non-English
         // articles). Only write when it actually changes something.
-        if (detected !== article.original_language_code) {
+        if (detected && detected !== article.original_language_code) {
           entry.original_language_code = detected;
         }
         cacheWrites.push(entry);
