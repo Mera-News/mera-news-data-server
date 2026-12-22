@@ -27,6 +27,8 @@ class RecordingProvider implements TranslationProvider {
   };
   readonly calls: TranslateInput[][] = [];
   failures = 0;
+  /** Replaces the reply of the next call. */
+  next?: (items: TranslateInput[]) => TranslateOutput[] | undefined;
   private open?: Promise<void>;
   release: () => void = () => undefined;
 
@@ -42,8 +44,12 @@ class RecordingProvider implements TranslationProvider {
     this.calls.push(items);
     const fail = this.failures > 0;
     if (fail) this.failures--;
+    const next = this.next;
+    this.next = undefined;
     await this.open;
     if (fail) throw new Error('provider down');
+    // A broken provider may answer anything, undefined included.
+    if (next) return next(items) as TranslateOutput[];
     return items.map((i) => ({
       title_en: `EN ${i.title}`,
       description_en: `EN ${i.description}`,
@@ -55,6 +61,7 @@ class RecordingProvider implements TranslationProvider {
     this.release();
     this.open = undefined;
     this.failures = 0;
+    this.next = undefined;
     this.calls.length = 0;
   }
 }
@@ -69,6 +76,7 @@ describe('translate stage', () => {
   const provider = new RecordingProvider();
   const redis = memoryRedisClient();
   const redisKeys: string[] = [];
+  const expiries: (number | undefined)[] = [];
   let broken: 'mGet' | 'set' | undefined;
   const breakIf = (command: 'mGet' | 'set', key: string) => {
     if (broken === command && key.includes('translation-text:')) {
@@ -91,6 +99,7 @@ describe('translate stage', () => {
         set: async (key, value, options) => {
           redisKeys.push(key);
           breakIf('set', key);
+          if (key.includes('translation-text:')) expiries.push(options?.PX);
           return redis.set(key, value, options);
         },
       },
@@ -109,6 +118,7 @@ describe('translate stage', () => {
     await h.resetDb();
     lines = [];
     redisKeys.length = 0;
+    expiries.length = 0;
     for (const queue of Object.values(h.queues)) queue.take();
     const push = (...args: unknown[]) => lines.push(args.map(String).join(' '));
     Logger.overrideLogger({
@@ -367,6 +377,79 @@ describe('translate stage', () => {
         'cache write failed',
       );
     });
+
+    it('does not store a reply that left the text unchanged', async () => {
+      const unchanged = (items: TranslateInput[]) =>
+        items.map((i) => ({
+          title_en: i.title,
+          description_en: i.description,
+          skipped: false,
+        }));
+      provider.next = unchanged;
+      await translate(await seed(text('J'), 'de'));
+      await translate(await seed(text('J'), 'de'));
+
+      expect(provider.sent).toHaveLength(2);
+    });
+
+    it.each([
+      ['skipped', { title_en: 'x', description_en: '', skipped: true }],
+      ['empty', { title_en: ' ', description_en: '', skipped: false }],
+    ])('neither stores nor shares a %s reply', async (name, reply) => {
+      const a = await seed(text(`K-${name}`), 'de');
+      const b = await seed(text(`K-${name}`), 'de');
+      provider.next = () => [reply];
+      provider.hold();
+      const jobs = Promise.all([translate(a), translate(b)]);
+      await settle(1);
+      provider.release();
+      await jobs;
+
+      expect((await entry(a))?.title_en_internal_only).toBeUndefined();
+      expect((await entry(b))?.title_en_internal_only).toBeUndefined();
+      expect(await errorOf(a)).toBeTruthy();
+      expect(await errorOf(b)).toBeTruthy();
+      await translate(await seed(text(`K-${name}`), 'de'));
+      expect(provider.sent).toHaveLength(2);
+    });
+
+    it('settles the waiting job when the reply is undefined', async () => {
+      const a = await seed(text('L'), 'de');
+      const b = await seed(text('L'), 'de');
+      provider.next = () => undefined;
+      provider.hold();
+      const jobs = Promise.allSettled([translate(a), translate(b)]);
+      await settle(1);
+      provider.release();
+      const outcomes = await jobs;
+
+      expect(outcomes.map((o) => o.status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+    });
+
+    it('stores a translation for six hours', async () => {
+      await translate(await seed(text('M'), 'de'));
+      expect(expiries).toEqual([6 * 60 * 60 * 1000]);
+    });
+
+    it.each(['{"t":1,"d":"x"}', '{"t":"x"}', 'null', 'not json'])(
+      'translates again over a stored value of %s',
+      async (value) => {
+        const name = `N-${value}`;
+        await translate(await seed(text(name), 'de'));
+        const key = redisKeys.find((k) => k.includes('translation-text:'))!;
+        await redis.set(key, value);
+        const id = await seed(text(name), 'de');
+        await translate(id);
+
+        expect(provider.sent).toHaveLength(2);
+        expect((await entry(id))?.title_en_internal_only).toBe(
+          `EN ${text(name).title}`,
+        );
+      },
+    );
 
     it('keeps titles and article ids out of the Redis keys and values', async () => {
       const id = await seed(text('G'), 'de');

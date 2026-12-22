@@ -335,6 +335,7 @@ export class TranslateArticleService {
       toSend.push(item);
     });
 
+    const fresh = new Map<string, TranslationText>();
     try {
       // Chunk the non-English remainder per language at derived caps, then fire
       // all chunks concurrently under the shared policy and settle ALL of them.
@@ -386,18 +387,20 @@ export class TranslateArticleService {
           }
           translated++;
           const text = { t: out.title_en, d: out.description_en ?? '' };
-          owned.get(item.id)!.result = text;
+          const claim = owned.get(item.id)!;
+          claim.result = text;
+          // Text handed back unchanged was not translated: storing it would
+          // outlive a change of provider.
+          if (text.t !== item.title || text.d !== item.description) {
+            fresh.set(claim.key, text);
+          }
           addTranslation(item, text);
         });
       });
     } finally {
       // Resolve before any wait below, so two jobs never wait on each other,
       // and on a throw, so no job is left waiting.
-      const fresh = new Map<string, TranslationText>();
-      for (const { key, result, resolve } of owned.values()) {
-        resolve(result);
-        if (result) fresh.set(key, result);
-      }
+      for (const { result, resolve } of owned.values()) resolve(result);
       try {
         await this.cache.setTranslations(fresh);
       } catch (error) {
