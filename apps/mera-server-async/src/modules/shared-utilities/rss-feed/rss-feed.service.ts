@@ -20,6 +20,25 @@ import { FeedFetchError } from './feed-fetch-error';
 const FEED_ACCEPT =
   'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8';
 
+// The first two branches step over CDATA and comments, so a title tag quoted
+// inside one is never rewritten.
+const TITLE_OR_OPAQUE =
+  /<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|(<title(?:\s[^<>]*)?(?<!\/)>)((?:(?!<title)[\s\S]){0,2000}?)<\/title>/g;
+
+/**
+ * Makes a title holding tags read as text. The XML parser otherwise turns it
+ * into an object and loses the words inside the tags and their order.
+ */
+function keepTitleMarkupAsText(xml: string): string {
+  return xml.replace(
+    TITLE_OR_OPAQUE,
+    (match: string, open?: string, body?: string) =>
+      open && body?.includes('<') && !/<!\[CDATA\[|\]\]>/.test(body)
+        ? `${open}<![CDATA[${body}]]></title>`
+        : match,
+  );
+}
+
 export interface RssFeedItem {
   title?: string;
   contentSnippet?: string;
@@ -347,7 +366,9 @@ export class RSSFeedService {
       // Parse RSS feed XML to JSON
       let feed;
       try {
-        feed = await this.rssParser.parseString(decodedXml);
+        feed = await this.rssParser.parseString(
+          keepTitleMarkupAsText(decodedXml),
+        );
       } catch (parseError) {
         const message =
           parseError instanceof Error ? parseError.message : String(parseError);
