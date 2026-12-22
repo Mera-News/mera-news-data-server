@@ -250,6 +250,33 @@ describe('load-rss command', () => {
       expect(await loaded()).toContain('https://old.example.test/x.xml');
     });
 
+    describe('sync-delete and feeds added through the form', () => {
+      const rows = (name: string, count: number, origin?: 'form') =>
+        Array.from({ length: count }, (_, i) => ({
+          publication_name: name,
+          feed_url: `https://${name}.example.test/${i}.xml`,
+          type: 'rss-feed' as const,
+          country_code: 'GBR',
+          category: 'general',
+          origin,
+        }));
+      const sync = () => run({ file: 'custom-feeds.json', syncDelete: true });
+
+      it('keeps them when the file does not list them', async () => {
+        await sources.create([...rows('old', 1), ...rows('form', 1, 'form')]);
+        await sync();
+        expect(await loaded()).toContain('https://form.example.test/0.xml');
+        expect(await loaded()).not.toContain('https://old.example.test/0.xml');
+      });
+
+      it('leaves them out of the more-than-half safety check', async () => {
+        // 6 of 11 listed feeds would go: refused, however many form rows exist.
+        await sources.create([...rows('old', 6), ...rows('form', 6, 'form')]);
+        await sync();
+        expect(await loaded()).toHaveLength(17);
+      });
+    });
+
     it('refuses --sync-delete together with a selector', async () => {
       await expect(
         run({ file: 'custom-feeds.json', only: ['all'], syncDelete: true }),

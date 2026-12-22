@@ -473,7 +473,8 @@ export class NewsFeedListOfCountriesService {
 
   /**
    * Removes publication-source rows (type: 'rss-feed' only) whose feed_url
-   * is no longer present in the seed JSON, then cleans up any news-publisher
+   * is no longer present in the seed JSON, except those added through the form
+   * (`origin: 'form'`), then cleans up any news-publisher
    * docs left with zero remaining publication-source rows. Guarded behind
    * `syncDelete` (the --sync-delete CLI flag) and a >50% safety check to
    * protect against an empty/truncated seed file wiping the collection.
@@ -490,13 +491,14 @@ export class NewsFeedListOfCountriesService {
     const { createdCount, updatedCount, skippedCount } = upsertCounts;
     const upsertedCount = createdCount + updatedCount;
 
-    const totalRssFeeds = await this.publicationSourceModel.countDocuments({
-      type: 'rss-feed',
-    });
+    // Form rows can't be deleted here, so they don't count towards the 50% either.
+    const listed = { type: 'rss-feed', origin: { $ne: 'form' } } as const;
+    const totalRssFeeds =
+      await this.publicationSourceModel.countDocuments(listed);
 
     const deleteCandidates = await this.publicationSourceModel
       .find({
-        type: 'rss-feed',
+        ...listed,
         feed_url: { $nin: Array.from(seedFeedUrls) },
       })
       .exec();

@@ -50,6 +50,10 @@ export class PublicationSource {
   @Prop()
   language_override?: string;
 
+  /** Set on a feed added through the form: it is not in the feed list, so deletion syncing keeps it. */
+  @Prop()
+  origin?: 'form';
+
   @Field()
   @Prop({ required: true })
   country_code!: string;
