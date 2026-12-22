@@ -8,6 +8,7 @@ import type {
   StoryCheckItem,
   StoryCheckOutcome,
   StoryNamesGenerator,
+  StoryNamesOutcome,
   StoryPlace,
 } from '@mera/shared/story-names/story-names.port';
 import { STORY_GATES_VERSION } from '../../../../libs/mera-news-core/src/articles-for-topics/story-gates';
@@ -56,7 +57,10 @@ class FakeGenerator implements StoryNamesGenerator {
   generate() {
     return Promise.resolve({ status: 'ok' as const, names: [] });
   }
-  generatePlaceTerms() {
+  generatePlaceTerms(
+    _text: string,
+    _signal: AbortSignal,
+  ): Promise<StoryNamesOutcome> {
     return Promise.resolve({ status: 'ok' as const, names: [] });
   }
   generateStoryPlace() {
@@ -346,7 +350,51 @@ describe('topic matches, newest first, with place-name matches', () => {
       }),
     );
 
+    fake.searches.length = 0;
     expect(await resolve(text)).toEqual([named]);
+    // Read through the text index, never a pattern over the whole window.
+    expect(fake.searches).toEqual([['US']]);
+  });
+
+  it('generates the place of every new topic in one request, each once', async () => {
+    const texts = Array.from({ length: 12 }, (_, i) => `Ghent theme ${i}`);
+    for (const t of texts) await seedTopic(api.connection, t);
+    const asked: string[] = [];
+    const aborted: boolean[] = [];
+    let running = 0;
+    let most = 0;
+    const generate = jest
+      .spyOn(gen, 'generatePlaceTerms')
+      .mockImplementation(async (text: string, signal: AbortSignal) => {
+        asked.push(text);
+        most = Math.max(most, ++running);
+        await new Promise((done) => setTimeout(done, 20));
+        aborted.push(signal.aborted);
+        running--;
+        return { status: 'ok' as const, names: [] };
+      });
+
+    try {
+      const ask = () =>
+        api.gql<Result>(QUERY, {
+          query: { topics: texts.map((text) => ({ text })) },
+        });
+      // Two requests at once ask for each topic a single time.
+      await Promise.all([ask(), ask()]);
+      const stored = () =>
+        api.connection.collection('user-topic').countDocuments({
+          place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+        });
+      for (let i = 0; i < 100 && (await stored()) < 12; i++)
+        await new Promise((done) => setTimeout(done, 20));
+
+      expect(await stored()).toBe(12);
+      expect([...asked].sort()).toEqual([...texts].sort());
+      expect(most).toBeLessThanOrEqual(4);
+      expect(aborted).not.toContain(true);
+    } finally {
+      generate.mockRestore();
+    }
   });
 
   it('keeps the window inside the vector search by default', async () => {

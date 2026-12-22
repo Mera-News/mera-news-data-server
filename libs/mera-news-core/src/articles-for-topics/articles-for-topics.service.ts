@@ -112,6 +112,7 @@ import {
 import {
   isPlaceOnlyFollow,
   isShortCaps,
+  isStopWordCaps,
   placeNameMatcher,
   placeNameRegexSource,
 } from './place-names';
@@ -177,6 +178,9 @@ const MAX_COUNT_LOOKBACK_HOURS = 48;
 const MAX_TOPIC_ENTRIES = 200;
 // The newest linked articles a warm read loads, before the gates filter them.
 const WARM_LINKED_READ_LIMIT = 3 * MAX_TOPIC_ENTRIES;
+// With nothing left to filter the answer is the newest MAX_TOPIC_ENTRIES. The
+// spare rows cover ids minted out of `createdAt` order within a second or two.
+const WARM_UNFILTERED_READ_LIMIT = MAX_TOPIC_ENTRIES + 50;
 // The place-name leg: at most this many articles naming the place, newest
 // first, each read in at most this long.
 const PLACE_NAME_MATCH_LIMIT = 200;
@@ -293,10 +297,43 @@ type PlaceAnchor = {
 
 const NO_PLACE: PlaceAnchor = { terms: [], regions: [], pending: false };
 
-/** Background place generations in flight per process; the rest wait for a later request. */
+/** Background place generations in flight per process, for each kind of place; the rest queue. */
 const PLACE_GENERATION_CONCURRENCY = 4;
+/** Topics waiting for a generation; past this one, a topic waits for a later request. */
+const PLACE_GENERATION_QUEUE_LIMIT = 500;
 /** An unfiltered answer served while the anchor is generated; short so the next request filters. */
 const PLACE_PENDING_CACHE_TTL_MS = 60 * 1000;
+
+/**
+ * Background generations by topic text: a text waits or runs once, a few run
+ * at a time, and a full queue drops the newcomer. A job starts its own timeout
+ * when it runs, so time spent waiting never counts against it.
+ */
+class GenerationQueue {
+  private readonly waiting = new Map<string, () => Promise<void>>();
+  private readonly running = new Set<string>();
+
+  add(key: string, job: () => Promise<void>): void {
+    if (this.running.has(key) || this.waiting.has(key)) return;
+    if (this.waiting.size >= PLACE_GENERATION_QUEUE_LIMIT) return;
+    this.waiting.set(key, job);
+    this.startNext();
+  }
+
+  private startNext(): void {
+    for (const [key, job] of this.waiting) {
+      if (this.running.size >= PLACE_GENERATION_CONCURRENCY) return;
+      this.waiting.delete(key);
+      this.running.add(key);
+      void job()
+        .catch(() => undefined)
+        .finally(() => {
+          this.running.delete(key);
+          this.startNext();
+        });
+    }
+  }
+}
 
 /** Exact English country names (never a substring match: CountryCodeMapper reads "Jordan Peterson" as JOR). */
 const COUNTRY_NAMES: Set<string> = (() => {
@@ -348,6 +385,19 @@ const placeMatchText = (
     [t.city, t.region].filter((n): n is string => !!n),
   ),
 });
+
+/** An English title or description matching a `placeNameRegexSource` pattern. */
+const namePattern = (source: string) => {
+  const pattern = { $regex: source, $options: 'i' };
+  return {
+    $or: [
+      { title_en: pattern },
+      { title_en_internal_only: pattern },
+      { description_en: pattern },
+      { description_en_internal_only: pattern },
+    ],
+  };
+};
 
 type MatchedRow = { _id: unknown; createdAt?: unknown };
 
@@ -585,8 +635,8 @@ export class ArticlesForTopicsService {
   private readonly jinaQueryTimeoutMs: number;
   // One WARN per process when strict topics are served without a generator.
   private storyNamesUnconfiguredWarned = false;
-  private placeGenerationsInFlight = 0;
-  private countryGenerationsInFlight = 0;
+  private readonly placeGenerations = new GenerationQueue();
+  private readonly countryGenerations = new GenerationQueue();
   // Threshold above which a topic-resolution is logged in full. Env-tunable so
   // the bar can be moved on a live service without a deploy.
   private readonly slowResolveLogMs: number;
@@ -825,19 +875,12 @@ export class ArticlesForTopicsService {
       return place?.level === 'country' && place.code ? place : null;
     }
     if (!row || topicText.startsWith('cat:')) return null;
-    if (this.countryGenerationsInFlight >= PLACE_GENERATION_CONCURRENCY) {
-      return null;
-    }
-    this.countryGenerationsInFlight++;
-    void this.resolveStoryGates(topicText, null)
-      .then(async (g) => {
-        if (g !== 'failed' && g.generated) {
-          await this.persistStoryGates(topicText, g.place);
-        }
-      })
-      .finally(() => {
-        this.countryGenerationsInFlight--;
-      });
+    this.countryGenerations.add(topicText, async () => {
+      const g = await this.resolveStoryGates(topicText, null);
+      if (g !== 'failed' && g.generated) {
+        await this.persistStoryGates(topicText, g.place);
+      }
+    });
     return null;
   }
 
@@ -858,12 +901,9 @@ export class ArticlesForTopicsService {
       };
     }
     if (topicText.startsWith('cat:')) return NO_PLACE;
-    if (this.placeGenerationsInFlight < PLACE_GENERATION_CONCURRENCY) {
-      this.placeGenerationsInFlight++;
-      void this.generateAndStorePlaceAnchor(topicText).finally(() => {
-        this.placeGenerationsInFlight--;
-      });
-    }
+    this.placeGenerations.add(topicText, () =>
+      this.generateAndStorePlaceAnchor(topicText),
+    );
     return { ...NO_PLACE, pending: true };
   }
 
@@ -1105,10 +1145,11 @@ export class ArticlesForTopicsService {
    * title or description names one of `names`, whatever its vector score,
    * newest first, at most `PLACE_NAME_MATCH_LIMIT`. Names are looked up as
    * phrases in the text index; the exact check runs here. The text index
-   * folds case, so a short all-capitals name ("US") is read by a
-   * case-sensitive pattern instead, as is every name while the text index is
-   * not ready. A failed or slow read gives no place-name matches, never a
-   * failed topic.
+   * folds case, so for a short all-capitals name ("US") a case-sensitive
+   * pattern runs on what it finds, before the limit. A name the text index
+   * cannot hold, and every name while it is not ready, is read by a pattern
+   * over the window. A failed or slow read gives no place-name matches, never
+   * a failed topic.
    */
   private async placeNameMatches(
     names: string[],
@@ -1117,22 +1158,31 @@ export class ArticlesForTopicsService {
     if (names.length === 0) return [];
     const textState = this.indexes ? await this.indexes.text() : null;
     const textReady = !textState || !TEXT_NOT_READY.includes(textState);
-    const caps = names.filter((n) => isShortCaps(n.trim()));
-    const words = names.filter((n) => !isShortCaps(n.trim()));
-    const [searched, patterned] = await Promise.all([
-      textReady ? this.placeNamesBySearch(words, since) : [],
-      this.placeNamesByPattern(textReady ? caps : names, since),
+    const indexed = textReady ? names.filter((n) => !isStopWordCaps(n)) : [];
+    const caps = indexed.filter((n) => isShortCaps(n.trim()));
+    const words = indexed.filter((n) => !isShortCaps(n.trim()));
+    const [searched, capsSearched, patterned] = await Promise.all([
+      this.placeNamesBySearch(words, since),
+      this.placeNamesBySearch(caps, since, true),
+      this.placeNamesByPattern(
+        names.filter((n) => !indexed.includes(n)),
+        since,
+      ),
     ]);
     const namesIt = placeNameMatcher(names);
-    return newestFirst(mergeById(searched, patterned))
+    return newestFirst(mergeById(mergeById(searched, capsSearched), patterned))
       .filter((r) => namesIt(articleMatchText(r)))
       .slice(0, PLACE_NAME_MATCH_LIMIT);
   }
 
-  /** Articles naming one of `names` as a phrase, from the text index. */
+  /**
+   * Articles naming one of `names` as a phrase, from the text index. With
+   * `exactCase`, only in the case given.
+   */
   private async placeNamesBySearch(
     names: string[],
     since: Date,
+    exactCase = false,
   ): Promise<ArticleLean[]> {
     if (names.length === 0) return [];
     try {
@@ -1159,8 +1209,16 @@ export class ArticlesForTopicsService {
             sort: { createdAt: -1 },
           },
         },
-        { $match: { ...SERVABLE_URL_SECURITY_FILTER } },
-        { $limit: PLACE_NAME_MATCH_LIMIT },
+        {
+          $match: {
+            ...SERVABLE_URL_SECURITY_FILTER,
+            ...(exactCase ? namePattern(placeNameRegexSource(names)!) : {}),
+          },
+        },
+        // Articles stored in the same millisecond come in any order. A common
+        // capitals name fills the limit, so read a little past it and let the
+        // caller's total order decide which of them stay.
+        { $limit: PLACE_NAME_MATCH_LIMIT + (exactCase ? 50 : 0) },
         { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
       ];
       return await this.newsArticleModel
@@ -1183,9 +1241,8 @@ export class ArticlesForTopicsService {
 
   /**
    * Articles naming one of `names`, by a pattern over the window's
-   * `createdAt` index: a rare name walks the whole window, so this is for
-   * short all-capitals names (common, so the limit stops the walk early) and
-   * for a deployment whose text index is not ready.
+   * `createdAt` index: a rare name reads the whole window, so this is only
+   * for names the text index cannot answer.
    */
   private async placeNamesByPattern(
     names: string[],
@@ -1193,26 +1250,24 @@ export class ArticlesForTopicsService {
   ): Promise<ArticleLean[]> {
     const source = placeNameRegexSource(names);
     if (!source) return [];
-    const pattern = { $regex: source, $options: 'i' };
     try {
-      return (await this.newsArticleModel
-        .find({
-          createdAt: { $gte: since },
-          ...SERVABLE_URL_SECURITY_FILTER,
-          $or: [
-            { title_en: pattern },
-            { title_en_internal_only: pattern },
-            { description_en: pattern },
-            { description_en_internal_only: pattern },
-          ],
-        })
-        .sort({ createdAt: -1, _id: -1 })
-        .limit(PLACE_NAME_MATCH_LIMIT)
-        .select(EXCLUDE_EMBEDDINGS)
-        .read('secondaryPreferred')
-        .maxTimeMS(PLACE_NAME_QUERY_MS)
-        .lean()
-        .exec()) as unknown as ArticleLean[];
+      return (
+        (await this.newsArticleModel
+          .find({
+            createdAt: { $gte: since },
+            ...SERVABLE_URL_SECURITY_FILTER,
+            ...namePattern(source),
+          })
+          .sort({ createdAt: -1, _id: -1 })
+          // Two indexes fit; letting the planner try both reads the window twice.
+          .hint({ createdAt: -1, _id: -1 })
+          .limit(PLACE_NAME_MATCH_LIMIT)
+          .select(EXCLUDE_EMBEDDINGS)
+          .read('secondaryPreferred')
+          .maxTimeMS(PLACE_NAME_QUERY_MS)
+          .lean()
+          .exec()) as unknown as ArticleLean[]
+      );
     } catch (err) {
       this.logPlaceNameReadFailed(err);
       return [];
@@ -2180,37 +2235,50 @@ export class ArticlesForTopicsService {
     // article. Links outlive the window and about half are stale; dropping them
     // here keeps the fetch from reading them off disk only to discard them.
     const idCutoffMs = cutoffDate.getTime() - 60_000;
-    const linkedArticleIds = topicLinks
+    const freshLinks = topicLinks.filter(
+      (l) => l.articleId.getTimestamp().getTime() >= idCutoffMs,
+    );
+    if (freshLinks.length === 0) return null;
+    // A match under the lowest floor of its kind is never served, whatever
+    // its text, so its article is not read either.
+    const lowestFloor = strict ? this.floors.storyWords : this.floors.topic;
+    const scoreOf = (l: { confidence?: number }) => l.confidence ?? 0;
+    const readable = freshLinks
+      .filter((l) => scoreOf(l) >= lowestFloor)
       .map((l) => l.articleId)
-      .filter((id) => id.getTimestamp().getTime() >= idCutoffMs);
-    if (linkedArticleIds.length === 0) return null;
-    const allLinkedArticles = (await this.newsArticleModel
-      .find({
-        _id: { $in: linkedArticleIds },
-        createdAt: { $gte: cutoffDate },
-        // Warm path: TopicArticleLink rows were written before the article's URL
-        // was necessarily classified, so the exclusion has to be applied on read.
-        ...SERVABLE_URL_SECURITY_FILTER,
-      })
-      // Newest first in the database: a busy topic links about 1,000
-      // articles, and the gates below need only some spare rows past what
-      // is served.
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(WARM_LINKED_READ_LIMIT)
-      .select(EXCLUDE_EMBEDDINGS)
-      .lean()
-      .exec()) as unknown as ArticleLean[];
+      .sort((a, b) => (a.toString() < b.toString() ? 1 : -1));
+    const anchor = places ? await places : null;
+    const linkedRows = await this.readLinkedArticles(
+      readable,
+      cutoffDate,
+      anchor && anchor.terms.length === 0 && !anchor.country
+        ? WARM_UNFILTERED_READ_LIMIT
+        : WARM_LINKED_READ_LIMIT,
+    );
 
-    // Cold fallthrough is decided on the UNFILTERED set: "no links" and "every
-    // link stale" still mean the topic has no warm answer.
-    if (allLinkedArticles.length === 0) return null;
+    // "No links" and "every link stale" mean the topic has no warm answer. A
+    // topic whose fresh articles all sit under the floor does have one.
+    if (
+      linkedRows.length === 0 &&
+      (
+        await this.readLinkedArticles(
+          freshLinks
+            .filter((l) => scoreOf(l) < lowestFloor)
+            .map((l) => l.articleId),
+          cutoffDate,
+          1,
+        )
+      ).length === 0
+    ) {
+      return null;
+    }
     const linkScore = new Map(
-      topicLinks.map((l) => [l.articleId.toString(), l.confidence ?? 0]),
+      freshLinks.map((l) => [l.articleId.toString(), scoreOf(l)]),
     );
     const clearedLinks = this.clearFloor(
       topicText,
       strict,
-      allLinkedArticles,
+      linkedRows,
       (a) => linkScore.get(idOf(a)) ?? 0,
     );
 
@@ -2336,6 +2404,39 @@ export class ArticlesForTopicsService {
 
     await this.cacheManager.set(key, entries, await this.populatedTtl(places));
     return entries;
+  }
+
+  /**
+   * The first `limit` servable articles of `ids`, in the order given, that
+   * are inside the window. Reads no more documents than it needs: the next
+   * ids are fetched only in place of ones that are gone or not servable.
+   */
+  private async readLinkedArticles(
+    ids: Types.ObjectId[],
+    since: Date,
+    limit: number,
+  ): Promise<ArticleLean[]> {
+    const rows: ArticleLean[] = [];
+    let next = 0;
+    while (rows.length < limit && next < ids.length) {
+      // At least 100 at a time, so many missing articles never mean many reads.
+      const batch = ids.slice(next, next + Math.max(limit - rows.length, 100));
+      next += batch.length;
+      rows.push(
+        ...((await this.newsArticleModel
+          .find({
+            _id: { $in: batch },
+            createdAt: { $gte: since },
+            // TopicArticleLink rows were written before the article's URL was
+            // necessarily classified, so the exclusion is applied on read.
+            ...SERVABLE_URL_SECURITY_FILTER,
+          })
+          .select(EXCLUDE_EMBEDDINGS)
+          .lean()
+          .exec()) as unknown as ArticleLean[]),
+      );
+    }
+    return rows;
   }
 
   /**

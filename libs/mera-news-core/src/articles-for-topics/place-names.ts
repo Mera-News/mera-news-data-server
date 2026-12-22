@@ -36,6 +36,16 @@ const AFTER = '(?![\\p{L}\\p{N}])';
 export const isShortCaps = (name: string) =>
   name.length <= 3 && /\p{Lu}/u.test(name) && name === name.toUpperCase();
 
+/** Words of up to three letters that the text index's English analyzer drops. */
+const STOP_WORDS = new Set(
+  'a an and are as at be but by for if in is it no not of on or the to was'.split(
+    ' ',
+  ),
+);
+/** A short capitals name the text index can never find ("IN" for Indiana). */
+export const isStopWordCaps = (name: string) =>
+  isShortCaps(name.trim()) && STOP_WORDS.has(name.trim().toLowerCase());
+
 const wordsOf = (name: string) =>
   foldText(name.normalize('NFC').trim())
     .split(SEPARATOR)
