@@ -40,6 +40,10 @@ import {
   NewsArticleDocument,
   ArticleProcessingStatus,
 } from '@mera/models/models/news-article.model';
+import {
+  PublicationSource,
+  PublicationSourceDocument,
+} from '@mera/models/models/publication-source.model';
 
 export interface TranslateBatchResult {
   requested: number;
@@ -66,6 +70,8 @@ export class TranslateArticleService {
     @Inject(LANGUAGE_DETECTOR) private readonly detector: LanguageDetector,
     @InjectModel(NewsArticle.name)
     private readonly articleModel: Model<NewsArticleDocument>,
+    @InjectModel(PublicationSource.name)
+    private readonly sourceModel: Model<PublicationSourceDocument>,
     private readonly cache: ArticleCacheService,
   ) {
     const derived = deriveTranslationTuningFromConfig(config);
@@ -132,9 +138,22 @@ export class TranslateArticleService {
 
     const articles = await this.articleModel
       .find({ _id: { $in: objectIds } })
-      .select('title description title_en_internal_only original_language_code')
+      .select(
+        'title description title_en_internal_only original_language_code publicationSourceId',
+      )
       .lean();
     const byId = new Map(articles.map((a) => [a._id.toString(), a]));
+
+    const sources = await this.sourceModel
+      .find({
+        _id: { $in: articles.map((a) => a.publicationSourceId) },
+        language_override: { $exists: true },
+      })
+      .select('language_override')
+      .lean();
+    const overrides = new Map(
+      sources.map((s) => [String(s._id), s.language_override]),
+    );
 
     // Idempotency: skip re-paying Gemini for anything already translated in the
     // cache.
@@ -187,20 +206,14 @@ export class TranslateArticleService {
         continue;
       }
 
-      const known = article.original_language_code;
-      const detect = (text: string) => this.detector.detect(text, known);
-
-      // A short kanji-only title is under CLD3's minBytes, so the script
-      // fallback reads it as `zh`; a Japanese description overrules that.
-      const t = detect(title);
-      const perField =
-        t === 'zh' && description && detect(description) === 'ja'
-          ? 'ja'
-          : t || detect(description) || null;
-      // Title and description are each tested first; under the detector's
-      // minimum length both can come back empty, so the two are then tested
-      // together (the text the feed-level detector uses).
-      const detected = perField ?? detect(`${title} ${description}`) ?? null;
+      // A language set in the feed list stands in for detection.
+      const detected =
+        overrides.get(String(article.publicationSourceId)) ||
+        this.detectArticleLanguage(
+          title,
+          description,
+          article.original_language_code,
+        );
 
       if (detected && detected.startsWith('en')) {
         passthrough++;
@@ -328,6 +341,26 @@ export class TranslateArticleService {
       missing,
       successIds,
     };
+  }
+
+  private detectArticleLanguage(
+    title: string,
+    description: string,
+    known?: string | null,
+  ): string | null {
+    const detect = (text: string) => this.detector.detect(text, known);
+
+    // A short kanji-only title is under CLD3's minBytes, so the script
+    // fallback reads it as `zh`; a Japanese description overrules that.
+    const t = detect(title);
+    const perField =
+      t === 'zh' && description && detect(description) === 'ja'
+        ? 'ja'
+        : t || detect(description) || null;
+    // Title and description are each tested first; under the detector's
+    // minimum length both can come back empty, so the two are then tested
+    // together (the text the feed-level detector uses).
+    return perField ?? detect(`${title} ${description}`) ?? null;
   }
 
   /** Group by source language, then chunk each language at count/token caps. */

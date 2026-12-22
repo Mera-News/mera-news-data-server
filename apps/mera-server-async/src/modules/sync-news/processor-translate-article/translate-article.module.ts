@@ -7,6 +7,10 @@ import {
   NewsArticle,
   NewsArticleSchema,
 } from '@mera/models/models/news-article.model';
+import {
+  PublicationSource,
+  PublicationSourceSchema,
+} from '@mera/models/models/publication-source.model';
 import { TranslateArticleProcessor } from './translate-article.processor';
 import { TranslateArticleService } from './translate-article.service';
 
@@ -15,6 +19,7 @@ import { TranslateArticleService } from './translate-article.service';
     ConfigModule,
     MongooseModule.forFeature([
       { name: NewsArticle.name, schema: NewsArticleSchema },
+      { name: PublicationSource.name, schema: PublicationSourceSchema },
     ]),
     BullModule.registerQueue({ name: QueueName.GENERATE_EMBEDDING_ARTICLE }),
   ],

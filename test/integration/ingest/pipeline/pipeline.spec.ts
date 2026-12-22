@@ -4,7 +4,11 @@ import { buildArticleEnrichmentProvider } from '@mera/shared/enrichment/build-en
 import { buildTranslationProvider } from '../../../../apps/mera-server-async/src/modules/sync-news/pipeline-providers/translation-provider.module';
 import { http, HttpResponse } from 'msw';
 import type { Model } from 'mongoose';
-import { QueueName } from '@mera/shared';
+import {
+  QueueName,
+  TRANSLATION_PROVIDER,
+  type TranslationProvider,
+} from '@mera/shared';
 import { NewsArticle } from '@mera/models/models/news-article.model';
 import { NewsPublisher } from '@mera/models/models/news-publisher.model';
 import { PublicationSource } from '@mera/models/models/publication-source.model';
@@ -103,6 +107,13 @@ const SERBIAN: Item = {
     'Mu\u0161karci su privedeni u centru grada i bi\u0107e saslu\u0161ani u tu\u017eila\u0161tvu.',
 };
 
+// CLD3 reads this Nagamese text as Albanian.
+const NAGAMESE: Item = {
+  title: 'Assam Rifles Para Free Medical Camp Organize Kurishey',
+  description:
+    'Dui din te shikha program hobo. Taikhan pora koise je eneka kaam kori thakibo. Skul te porhibole kitab pen dise. Tini din pora khan gaon te ahise.',
+};
+
 describe('ingest pipeline', () => {
   let h: Harness;
   beforeAll(async () => {
@@ -183,7 +194,12 @@ describe('ingest pipeline', () => {
   });
 
   /** Ingests a fresh feed and returns its last item's stored article. */
-  async function ingest(host: string, language: string, items: Item[]) {
+  async function ingest(
+    host: string,
+    language: string,
+    items: Item[],
+    beforeTranslate?: () => Promise<unknown>,
+  ) {
     const model = <T>(name: string) =>
       h.app.get<Model<T>>(getModelToken(name), { strict: false });
     const publisher = await model<NewsPublisher>(NewsPublisher.name).create({
@@ -207,8 +223,9 @@ describe('ingest pipeline', () => {
       ),
     );
     await h.runJob(QueueName.NEWS_SYNC_FANOUT, {});
+    await h.drain(QueueName.LOAD_RSS_FEED);
+    await beforeTranslate?.();
     for (const stage of [
-      QueueName.LOAD_RSS_FEED,
       QueueName.TRANSLATE_ARTICLE,
       QueueName.GENERATE_EMBEDDING_ARTICLE,
       QueueName.DATABASE_PROJECTOR,
@@ -272,6 +289,31 @@ describe('ingest pipeline', () => {
     ]);
     expect(article?.original_language_code).toBe('en');
     expect(article?.embedding_text_source).toBe('english_original');
+  });
+
+  // Set after the feed load, so only the translate stage can apply it.
+  it('translates from the language set in the feed list, not the detected one', async () => {
+    const translate = jest.spyOn(
+      h.app.get<TranslationProvider>(TRANSLATION_PROVIDER, { strict: false }),
+      'translateBatch',
+    );
+    const article = await ingest('nag.example.test', 'en', [NAGAMESE], () =>
+      h.app
+        .get<
+          Model<PublicationSource>
+        >(getModelToken(PublicationSource.name), { strict: false })
+        .updateMany({}, { language_override: 'nag' }),
+    );
+    expect(translate.mock.calls[0][0].map((i) => i.sourceLang)).toEqual([
+      'nag',
+    ]);
+    expect(article?.original_language_code).toBe('nag');
+    translate.mockRestore();
+  });
+
+  it('keeps the detected language without one in the feed list', async () => {
+    const article = await ingestOne('no-override.example.test', 'en', NAGAMESE);
+    expect(article?.original_language_code).toBe('sq');
   });
 
   it('still translates an English item too short to detect even when joined', async () => {

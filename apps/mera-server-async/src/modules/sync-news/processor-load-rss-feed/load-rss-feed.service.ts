@@ -718,8 +718,10 @@ export class LoadRSSFeedService {
         : feedLanguageCode;
 
       // Try detecting language from the first few articles — first may have ambiguous text
-      let detectedLanguageCode: string | null = null;
-      const maxAttempts = Math.min(2, result.items.length);
+      // A language set in the feed list stands in for detection.
+      const override = publicationSource.language_override;
+      let detectedLanguageCode: string | null = override || null;
+      const maxAttempts = override ? 0 : Math.min(2, result.items.length);
       for (let i = 0; i < maxAttempts; i++) {
         const item = result.items[i];
         const textToAnalyze =
