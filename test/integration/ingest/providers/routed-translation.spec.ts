@@ -135,9 +135,12 @@ describe('routed translation', () => {
     );
   });
 
-  it('retries a missing article alone, then hands it to Gemini', async () => {
+  it('refuses a reply that drops an article, then hands Gemini the one still missing', async () => {
+    // Drops "Titular 1" and closes the gap in the numbering.
     const bodies = chat((sent) =>
-      sent.filter((a) => a.title !== 'Titular 1').map(english),
+      sent
+        .filter((a) => a.title !== 'Titular 1')
+        .map((a, i) => ({ ...english(a), id: String(i + 1) })),
     );
     const geminiSent: Sent[][] = [];
     server.use(
@@ -155,8 +158,14 @@ describe('routed translation', () => {
     const out = await provider().translateBatch(articles(3));
 
     const alone = [{ id: '1', title: 'Titular 1', description: 'Texto 1' }];
-    expect(bodies).toHaveLength(2);
-    expect(sentArticles(bodies[1].messages[0].content)).toEqual(alone);
+    expect(bodies).toHaveLength(4);
+    expect(
+      bodies.slice(1).map((b) => sentArticles(b.messages[0].content)),
+    ).toEqual(
+      [0, 1, 2].map((i) => [
+        { id: '1', title: `Titular ${i}`, description: `Texto ${i}` },
+      ]),
+    );
     expect(geminiSent).toEqual([alone]);
     expect(out.map((o) => o.title_en)).toEqual([
       'Headline 0',
@@ -212,6 +221,21 @@ describe('routed translation', () => {
     );
     expect(calls).toHaveLength(1);
     expect(JSON.parse(calls[0])).toMatchObject({ items: 2, ok: false });
+  });
+
+  it('retries only the echoed row of a complete reply', async () => {
+    const bodies = chat((sent) =>
+      sent.map((a, i) =>
+        sent.length > 1 && i === 1
+          ? { ...english(a), title_en: a.title }
+          : english(a),
+      ),
+    );
+
+    const out = await provider().translateBatch(articles(3));
+
+    expect(out[1].title_en).toBe('Headline 1');
+    expect(bodies).toHaveLength(2);
   });
 
   it('logs how long each call took, with no article text', async () => {

@@ -149,4 +149,30 @@ describe('Gemini translation adapter (developer transport)', () => {
       );
     },
   );
+
+  it('refuses a reply that drops an article and retries all three alone', async () => {
+    const titles = ['Uno', 'Dos', 'Tres'];
+    const three = titles.map((title, i) => ({ ...item, id: `a${i}`, title }));
+    const prompts: string[] = [];
+    server.use(
+      http.post(URL_, async ({ request }) => {
+        const body = (await request.json()) as any;
+        const prompt: string = body.contents[0].parts[0].text;
+        prompts.push(prompt);
+        // The batch drops "Dos" and closes the gap in its numbering.
+        return reply(
+          JSON.stringify(
+            prompts.length === 1
+              ? [row('1', 'En Uno'), row('2', 'En Tres')]
+              : [row('1', `En ${titles.find((t) => prompt.includes(t))}`)],
+          ),
+        );
+      }),
+    );
+
+    const out = await service().translateBatch(three);
+
+    expect(out.map((o) => o.title_en)).toEqual(['En Uno', 'En Dos', 'En Tres']);
+    expect(prompts).toHaveLength(4);
+  });
 });

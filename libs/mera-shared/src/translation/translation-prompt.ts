@@ -45,8 +45,9 @@ function itemAt(
 }
 
 /**
- * Each object row with the article it names, or nothing at all: a wrong id
- * means the numbering slipped, so no row can be trusted.
+ * Each object row with the article it names, or nothing at all: a missing,
+ * unsent or repeated id means the numbering may have slipped, so no row can be
+ * trusted.
  */
 function pairRows(
   rows: unknown[],
@@ -60,13 +61,15 @@ function pairRows(
     if (!item || pairs.has(item)) return new Map();
     pairs.set(item, r);
   }
-  return pairs;
+  return pairs.size === items.length
+    ? pairs
+    : new Map<TranslateInput, Record<string, unknown>>();
 }
 
 /**
  * Gemini's strict parse: the text must JSON.parse to a bare array; keep only
- * well-typed rows. An unsent or repeated id refuses the whole reply. Gemini
- * honours `responseSchema`, so it gets no leniency.
+ * well-typed rows. A missing, unsent or repeated id refuses the whole reply.
+ * Gemini honours `responseSchema`, so it gets no leniency.
  */
 export function parseAlignedTranslations(
   text: string,
@@ -126,8 +129,7 @@ export function lenientTranslationText(text: string): string {
 
 /**
  * The OpenRouter parse: {@link lenientTranslationText}, then the same
- * id alignment as the strict parse, plus two rules no
- * Gemini output needs:
+ * id alignment as the strict parse, plus two rules no Gemini output needs:
  *  - `title` / `description` are accepted when `title_en` / `description_en`
  *    are ABSENT from the row (some models mirror the input keys). A present
  *    `_en` key always wins, and a present-but-empty one is never replaced.
