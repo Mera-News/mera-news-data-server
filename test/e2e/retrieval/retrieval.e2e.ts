@@ -250,17 +250,27 @@ describe('retrieval end to end', () => {
     ).rejects.toThrow();
   });
 
-  it('E2: ranks a cold topic by score, and the fake ranks the same corpus the same way', async () => {
+  it('E2: answers a cold topic newest first, and the fake ranks the same corpus the same way', async () => {
     const topic = `E2 harbour tram line ${runId}`;
     const source = await seedSource(connection);
-    const ranked = [0.95, 0.9, 0.85, 0.8];
+    // Score to age in hours. The answer is newest first, so the ages follow
+    // neither the score order nor the seeding order.
+    const age = new Map([
+      [0.85, 4],
+      [0.95, 3],
+      [0.6, 1],
+      [0.8, 2],
+      [0.5, 1],
+      [0.9, 1],
+    ]);
+    const newestFirst = [0.9, 0.8, 0.95, 0.85];
     const ids = new Map<number, Types.ObjectId>();
-    // Seeded out of order so insertion order cannot explain the result.
-    for (const score of [0.85, 0.95, 0.6, 0.8, 0.5, 0.9]) {
+    for (const [score, hours] of age) {
       ids.set(
         score,
         await seedArticle(connection, {
           source,
+          createdAt: hoursAgo(hours),
           vector: vectorWithScore(topic, score),
         }),
       );
@@ -270,10 +280,12 @@ describe('retrieval end to end', () => {
 
     const [result] = (await resolveTopic(topic)).articleIdsForPersona
       .topicResults;
-    expect(result.articleIds).toEqual(ranked.map((s) => String(ids.get(s))));
+    expect(result.articleIds).toEqual(
+      newestFirst.map((s) => String(ids.get(s))),
+    );
     // The real index returns scores up to about 0.0006 off the seeded ones.
     result.matchMeta.forEach((meta, i) =>
-      expect(meta.vectorScore).toBeCloseTo(ranked[i], 2),
+      expect(meta.vectorScore).toBeCloseTo(newestFirst[i], 2),
     );
 
     // Same pipeline shape as the cold path, through the fake and through the real index.
@@ -317,10 +329,12 @@ describe('retrieval end to end', () => {
     const source = await seedSource(connection);
     const strong = await seedArticle(connection, {
       source,
+      createdAt: hoursAgo(3),
       vector: vectorWithScore(topic, 0.95),
     });
     const atFloor = await seedArticle(connection, {
       source,
+      createdAt: hoursAgo(1),
       vector: vectorWithScore(topic, 0.79),
     });
     const excluded = [
@@ -344,7 +358,7 @@ describe('retrieval end to end', () => {
 
     const [result] = (await resolveTopic(topic)).articleIdsForPersona
       .topicResults;
-    expect(result.articleIds).toEqual([String(strong), String(atFloor)]);
+    expect(result.articleIds).toEqual([String(atFloor), String(strong)]);
   });
 
   it('E4: caches the classify answer in Redis and serves a repeat from it', async () => {
@@ -353,10 +367,12 @@ describe('retrieval end to end', () => {
     const seeded = [
       await seedArticle(connection, {
         source,
+        createdAt: hoursAgo(1),
         vector: vectorWithScore(topic, 0.9),
       }),
       await seedArticle(connection, {
         source,
+        createdAt: hoursAgo(2),
         vector: vectorWithScore(topic, 0.85),
       }),
     ];
