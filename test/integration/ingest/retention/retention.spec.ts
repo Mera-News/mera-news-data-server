@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { QueueName, RETENTION_RULES } from '@mera/shared';
+import { DataRetentionSweepService } from '../../../../apps/mera-server-async/src/modules/data-retention/processor-data-retention-sweep/data-retention-sweep.service';
 import { bootAsyncApp, type Harness } from '../../../harness/boot';
 
 const DAY = 24 * 3600_000;
@@ -151,5 +152,84 @@ describe('data retention sweep', () => {
       await links.countDocuments({ topicId: { $in: [stale, unstampedOld] } }),
     ).toBe(0);
     expect(await links.countDocuments({ topicId: recent })).toBe(1);
+  });
+
+  // Two topic links and one cluster link are orphaned, in each case by one
+  // missing parent; the rest have live parents.
+  const seedLinks = async () => {
+    const { connection } = harness;
+    const insert = async (model: string, doc: object) =>
+      (
+        await connection
+          .model(model)
+          .collection.insertOne({ createdAt: new Date(), ...doc })
+      ).insertedId;
+    const topicId = await insert('UserTopic', { news_topic_text: 'live' });
+    const clusterId = await insert('NewsCluster', {});
+    const goneTopic = new Types.ObjectId();
+    const goneCluster = new Types.ObjectId();
+
+    const liveArticle = await insert('TopicArticleLink', {
+      topicId,
+      articleId: new Types.ObjectId(),
+    });
+    await insert('TopicArticleLink', {
+      topicId: goneTopic,
+      articleId: new Types.ObjectId(),
+    });
+    const liveCluster = await insert('TopicClusterLink', {
+      topicId,
+      clusterId,
+    });
+    await insert('TopicClusterLink', { topicId: goneTopic, clusterId });
+    await insert('TopicClusterLink', { topicId, clusterId: goneCluster });
+    return { liveArticle, liveCluster };
+  };
+
+  it('deletes links whose topic or cluster is gone and keeps the rest', async () => {
+    const { liveArticle, liveCluster } = await seedLinks();
+
+    const result = await harness.app
+      .get(DataRetentionSweepService, { strict: false })
+      .sweep({}, new AbortController().signal);
+
+    expect(result.orphans).toEqual({
+      orphanTopicsDeleted: 0,
+      orphanTopicArticleLinksDeleted: 1,
+      orphanTopicClusterLinksDeleted: 1,
+      orphanTopicClusterLinksByClusterDeleted: 1,
+    });
+    const left = async (model: string) =>
+      (await harness.connection.model(model).find({}, { _id: 1 }).lean()).map(
+        (d) => String(d._id),
+      );
+    expect(await left('TopicArticleLink')).toEqual([String(liveArticle)]);
+    expect(await left('TopicClusterLink')).toEqual([String(liveCluster)]);
+  });
+
+  it('finds orphans without scanning or joining the cluster links', async () => {
+    await seedLinks();
+    const db = harness.connection.db!;
+    await db.command({ profile: 2 });
+    try {
+      await harness.runJob(QueueName.DATA_RETENTION_SWEEP, {});
+      await db.command({ profile: 0 });
+
+      const reads = await db
+        .collection('system.profile')
+        .find({
+          ns: `${db.databaseName}.topic-cluster-link`,
+          op: { $in: ['query', 'command', 'getmore'] },
+        })
+        .toArray();
+      expect(reads.length).toBeGreaterThan(0);
+      for (const read of reads) {
+        expect(read.planSummary).not.toContain('COLLSCAN');
+        expect(JSON.stringify(read.command)).not.toContain('$lookup');
+      }
+    } finally {
+      await db.command({ profile: 0 });
+      await db.dropCollection('system.profile');
+    }
   });
 });

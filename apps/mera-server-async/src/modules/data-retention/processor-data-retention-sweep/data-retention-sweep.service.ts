@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import { Connection, Types } from 'mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import { RETENTION_RULES, RetentionRule } from '@mera/shared';
 import {
   JobReporter,
@@ -14,8 +14,8 @@ export interface DataRetentionSweepJobData {
   // Optional restriction to a subset of rules by parent model name.
   onlyModels?: string[];
   // Skip the second-phase orphan cleanup. The hourly schedule sets this so the
-  // cheap parent-rule deletes run every hour, while the expensive orphan
-  // anti-join aggregations only run on a separate daily schedule.
+  // cheap parent-rule deletes run every hour, while the orphan check only runs
+  // on a separate daily schedule.
   skipOrphans?: boolean;
 }
 
@@ -147,11 +147,6 @@ export class DataRetentionSweepService {
    * `publicationSourceId`. The fingerprint is the dedup ledger (URL is what
    * matters) and is still valid without the FK — that pass was removed
    * entirely; we NEVER delete the fingerprint row.
-   *
-   * All `distinct()` calls have been replaced with `$lookup` anti-join
-   * aggregations. MongoDB's `distinct` command has a hard 16 MB response cap
-   * that trips once the referenced-ID set grows large enough; `$lookup`
-   * pipelines have no such limit and stop as soon as one match is found.
    */
   private async cleanupOrphans(
     signal: AbortSignal,
@@ -161,103 +156,35 @@ export class DataRetentionSweepService {
     const TopicClusterLink = this.connection.model('TopicClusterLink');
     const NewsCluster = this.connection.model('NewsCluster');
 
-    // Shared sub-pipeline: "does a user-topic document with this _id still
-    // exist?" $limit: 1 makes it a semi-join — stops on first hit, no full scan.
-    const topicExists = (topicIdVar: string) => ({
-      from: UserTopic.collection.name,
-      let: { topicId: topicIdVar },
-      pipeline: [
-        { $match: { $expr: { $eq: ['$_id', '$$topicId'] } } },
-        { $limit: 1 },
-        { $project: { _id: 1 } },
-      ],
-      as: '_refs',
-    });
-
-    // 1. (removed) Orphan UserTopics. Topics are no longer reference-counted —
-    // there is no user↔topic link to anti-join against. Expiry is the
-    // age-based `UserTopic` retention rule; see the doc comment above.
+    // Orphan UserTopics are not handled here: there is no user↔topic link to
+    // check against, so they expire by the age-based `UserTopic` rule.
     const orphanTopicsDeleted = 0;
 
-    // 2. Orphan link tables — rows whose parent topic no longer exists. The
-    // retention cascade already removes links for topics IT deletes, so this is
-    // a safety net for topics that vanished by some other path.
-    // Each table is aggregated independently so topicIds unique to one table
-    // aren't missed (e.g. a TopicClusterLink whose topic was deleted externally
-    // but has no corresponding TopicArticleLink row).
-    this.throwIfAborted(signal);
-    const [orphanArticleLinkTopicIds, orphanClusterLinkTopicIds] =
-      await Promise.all([
-        TopicArticleLink.aggregate<{ _id: Types.ObjectId }>([
-          { $group: { _id: '$topicId' } },
-          { $lookup: topicExists('$_id') },
-          { $match: { _refs: { $size: 0 } } },
-        ]).allowDiskUse(true),
-        TopicClusterLink.aggregate<{ _id: Types.ObjectId }>([
-          { $group: { _id: '$topicId' } },
-          { $lookup: topicExists('$_id') },
-          { $match: { _refs: { $size: 0 } } },
-        ]).allowDiskUse(true),
-      ]);
+    // Rows whose parent topic no longer exists. Each table is checked on its
+    // own so topicIds unique to one table aren't missed.
+    const orphanTopicArticleLinksDeleted = await this.deleteOrphanLinks(
+      TopicArticleLink,
+      'topicId',
+      UserTopic,
+      signal,
+    );
+    const orphanTopicClusterLinksDeleted = await this.deleteOrphanLinks(
+      TopicClusterLink,
+      'topicId',
+      UserTopic,
+      signal,
+    );
 
-    let orphanTopicArticleLinksDeleted = 0;
-    for (let i = 0; i < orphanArticleLinkTopicIds.length; i += ID_BATCH_SIZE) {
-      this.throwIfAborted(signal);
-      const batch = orphanArticleLinkTopicIds
-        .slice(i, i + ID_BATCH_SIZE)
-        .map((d) => d._id);
-      const res = await TopicArticleLink.deleteMany({
-        topicId: { $in: batch },
-      });
-      orphanTopicArticleLinksDeleted += res.deletedCount ?? 0;
-    }
-
-    let orphanTopicClusterLinksDeleted = 0;
-    for (let i = 0; i < orphanClusterLinkTopicIds.length; i += ID_BATCH_SIZE) {
-      this.throwIfAborted(signal);
-      const batch = orphanClusterLinkTopicIds
-        .slice(i, i + ID_BATCH_SIZE)
-        .map((d) => d._id);
-      const res = await TopicClusterLink.deleteMany({
-        topicId: { $in: batch },
-      });
-      orphanTopicClusterLinksDeleted += res.deletedCount ?? 0;
-    }
-
-    // 2b. TopicClusterLink whose clusterId no longer points at a live cluster.
-    // The NewsCluster TTL cascade is supposed to clean these, but rows leak when
-    // a cluster is deleted via a non-sweep path or the cascade is interrupted.
+    // TopicClusterLink whose clusterId no longer points at a live cluster.
     // Without this pass, `cluster_count` over-reports because countDocuments on
     // TopicClusterLink doesn't validate the clusterId target.
-    // Anti-join replaces: NewsCluster.distinct('_id') + $nin.
-    this.throwIfAborted(signal);
-    const orphanClusterLinkDocs = await TopicClusterLink.aggregate<{
-      _id: Types.ObjectId;
-    }>([
-      {
-        $lookup: {
-          from: NewsCluster.collection.name,
-          let: { clusterId: '$clusterId' },
-          pipeline: [
-            { $match: { $expr: { $eq: ['$_id', '$$clusterId'] } } },
-            { $limit: 1 },
-            { $project: { _id: 1 } },
-          ],
-          as: '_refs',
-        },
-      },
-      { $match: { _refs: { $size: 0 } } },
-      { $project: { _id: 1 } },
-    ]).allowDiskUse(true);
-    const orphanClusterLinkIds = orphanClusterLinkDocs.map((d) => d._id);
-
-    let orphanTopicClusterLinksByClusterDeleted = 0;
-    for (let i = 0; i < orphanClusterLinkIds.length; i += ID_BATCH_SIZE) {
-      this.throwIfAborted(signal);
-      const batch = orphanClusterLinkIds.slice(i, i + ID_BATCH_SIZE);
-      const res = await TopicClusterLink.deleteMany({ _id: { $in: batch } });
-      orphanTopicClusterLinksByClusterDeleted += res.deletedCount ?? 0;
-    }
+    const orphanTopicClusterLinksByClusterDeleted =
+      await this.deleteOrphanLinks(
+        TopicClusterLink,
+        'clusterId',
+        NewsCluster,
+        signal,
+      );
 
     // NOTE: the previous "ArticleFingerprint with dangling publicationSourceId
     // → $unset" pass was removed. It scanned the entire (1M+ row) fingerprint
@@ -274,6 +201,40 @@ export class DataRetentionSweepService {
 
     this.logger.log(`Orphan cleanup: ${JSON.stringify(result)}`);
     return result;
+  }
+
+  /**
+   * Deletes the `link` rows whose `field` names no `parent` document, and
+   * returns how many. Both reads are served by indexes. Not `distinct()`, whose
+   * response is capped at 16 MB.
+   */
+  private async deleteOrphanLinks(
+    link: Model<any, unknown, unknown, unknown, any, any>,
+    field: string,
+    parent: Model<any, unknown, unknown, unknown, any, any>,
+    signal: AbortSignal,
+  ): Promise<number> {
+    this.throwIfAborted(signal);
+    const groups = await link
+      .aggregate<{ _id: Types.ObjectId }>([{ $group: { _id: `$${field}` } }])
+      .read('secondaryPreferred');
+
+    let deleted = 0;
+    for (let i = 0; i < groups.length; i += ID_BATCH_SIZE) {
+      this.throwIfAborted(signal);
+      const batch = groups.slice(i, i + ID_BATCH_SIZE).map((g) => g._id);
+      // On the primary: a lagging replica could miss a new parent and delete
+      // live links.
+      const found = await parent
+        .find({ _id: { $in: batch } }, { _id: 1 })
+        .lean<{ _id: Types.ObjectId }[]>();
+      const live = new Set(found.map((d) => String(d._id)));
+      const missing = batch.filter((id) => !live.has(String(id)));
+      if (missing.length === 0) continue;
+      const res = await link.deleteMany({ [field]: { $in: missing } });
+      deleted += res.deletedCount ?? 0;
+    }
+    return deleted;
   }
 
   /**
