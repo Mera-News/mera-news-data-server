@@ -5,14 +5,6 @@ import {
   UserTopicSchema,
 } from '@mera/models/models/user-topic.model';
 import {
-  TopicClusterLink,
-  TopicClusterLinkSchema,
-} from '@mera/models/models/topic-cluster-link.model';
-import {
-  ClusterArticleLink,
-  ClusterArticleLinkSchema,
-} from '@mera/models/models/cluster-article-link.model';
-import {
   TopicArticleLink,
   TopicArticleLinkSchema,
 } from '@mera/models/models/topic-article-link.model';
@@ -32,8 +24,6 @@ import { LinkTopicToClusterProcessor } from './link-topic-to-clusters.processor'
   imports: [
     MongooseModule.forFeature([
       { name: UserTopic.name, schema: UserTopicSchema },
-      { name: TopicClusterLink.name, schema: TopicClusterLinkSchema },
-      { name: ClusterArticleLink.name, schema: ClusterArticleLinkSchema },
       { name: TopicArticleLink.name, schema: TopicArticleLinkSchema },
       { name: NewsArticle.name, schema: NewsArticleSchema },
       {

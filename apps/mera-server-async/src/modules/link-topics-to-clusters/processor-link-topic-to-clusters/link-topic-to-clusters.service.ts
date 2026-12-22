@@ -6,17 +6,9 @@ import {
   UserTopicDocument,
 } from '@mera/models/models/user-topic.model';
 import {
-  TopicClusterLink,
-  TopicClusterLinkDocument,
-} from '@mera/models/models/topic-cluster-link.model';
-import {
   TopicArticleLink,
   TopicArticleLinkDocument,
 } from '@mera/models/models/topic-article-link.model';
-import {
-  ClusterArticleLink,
-  ClusterArticleLinkDocument,
-} from '@mera/models/models/cluster-article-link.model';
 import {
   NewsArticle,
   NewsArticleDocument,
@@ -29,7 +21,6 @@ export interface LinkTopicToClusterResult {
   topicId: string;
   topicText: string;
   articlesLinked: number;
-  clustersLinked: number;
   processedAt: string;
 }
 
@@ -40,12 +31,8 @@ export class LinkTopicToClusterService {
   constructor(
     @InjectModel(UserTopic.name)
     private readonly userTopicModel: Model<UserTopicDocument>,
-    @InjectModel(TopicClusterLink.name)
-    private readonly topicClusterLinkModel: Model<TopicClusterLinkDocument>,
     @InjectModel(TopicArticleLink.name)
     private readonly topicArticleLinkModel: Model<TopicArticleLinkDocument>,
-    @InjectModel(ClusterArticleLink.name)
-    private readonly clusterArticleLinkModel: Model<ClusterArticleLinkDocument>,
     @InjectModel(NewsArticle.name)
     private readonly newsArticleModel: Model<NewsArticleDocument>,
     private readonly articleSearchService: ArticleSearchService,
@@ -66,7 +53,6 @@ export class LinkTopicToClusterService {
         topicId,
         topicText: 'DELETED',
         articlesLinked: 0,
-        clustersLinked: 0,
         processedAt: new Date().toISOString(),
       };
     }
@@ -84,7 +70,6 @@ export class LinkTopicToClusterService {
           topicId,
           topicText: topic.news_topic_text,
           articlesLinked: 0,
-          clustersLinked: 0,
           processedAt: new Date().toISOString(),
         };
       }
@@ -146,65 +131,8 @@ export class LinkTopicToClusterService {
         );
       }
 
-      // Get clusters that contain these articles via ClusterArticleLink
-      const clusterArticleLinks = await this.clusterArticleLinkModel
-        .find({ articleId: { $in: articleIds } })
-        .select('clusterId articleId')
-        .lean()
-        .exec();
-
-      // Compute per-cluster max confidence from article scores
-      const clusterIds: Types.ObjectId[] = [];
-      const clusterMaxScores = new Map<string, number>();
-      for (const link of clusterArticleLinks) {
-        const clusterId = link.clusterId.toString();
-        const score = articleScoreMap.get(link.articleId.toString());
-
-        if (!clusterMaxScores.has(clusterId)) {
-          clusterIds.push(new Types.ObjectId(clusterId));
-          clusterMaxScores.set(clusterId, 0);
-        }
-
-        if (
-          score !== undefined &&
-          score > (clusterMaxScores.get(clusterId) ?? 0)
-        ) {
-          clusterMaxScores.set(clusterId, score);
-        }
-      }
-
-      // As for the article links: only clusters not linked yet.
-      const linkedClusters = new Set(
-        (
-          await this.topicClusterLinkModel
-            .find({ topicId: topicObjectId, clusterId: { $in: clusterIds } })
-            .select('clusterId')
-            .lean()
-            .exec()
-        ).map((l) => l.clusterId.toString()),
-      );
-      const newClusterIds = clusterIds.filter(
-        (id) => !linkedClusters.has(id.toString()),
-      );
-      if (newClusterIds.length > 0) {
-        const clusterLinkOps = newClusterIds.map((clusterId) => ({
-          updateOne: {
-            filter: { topicId: topicObjectId, clusterId },
-            update: {
-              $setOnInsert: {
-                topicId: topicObjectId,
-                clusterId,
-                confidence: clusterMaxScores.get(clusterId.toString()) ?? 0,
-              },
-            },
-            upsert: true,
-          },
-        }));
-        await this.topicClusterLinkModel.bulkWrite(clusterLinkOps);
-      }
-
       this.logger.debug(
-        `Topic ${topicId}: linked ${articleIds.length} articles → ${clusterIds.length} clusters`,
+        `Topic ${topicId}: linked ${articleIds.length} articles`,
       );
 
       return {
@@ -212,7 +140,6 @@ export class LinkTopicToClusterService {
         topicId,
         topicText: topic.news_topic_text,
         articlesLinked: articleIds.length,
-        clustersLinked: clusterIds.length,
         processedAt: new Date().toISOString(),
       };
     } catch (error) {

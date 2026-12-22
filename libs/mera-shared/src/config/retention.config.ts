@@ -105,10 +105,7 @@ export const RETENTION_RULES: RetentionRule[] = [
     model: 'NewsCluster',
     ageField: 'createdAt',
     maxAgeMs: 48 * HOURS,
-    cascade: [
-      { model: 'TopicClusterLink', foreignKey: 'clusterId' },
-      { model: 'ClusterArticleLink', foreignKey: 'clusterId' },
-    ],
+    cascade: [{ model: 'ClusterArticleLink', foreignKey: 'clusterId' }],
   },
   {
     model: 'ArticleFingerprint',
@@ -149,10 +146,7 @@ export const RETENTION_RULES: RetentionRule[] = [
     maxAgeMs: 7 * DAYS,
     // Canonical category rows are seeded, not requested: never swept.
     filter: { is_canonical: { $ne: true } },
-    cascade: [
-      { model: 'TopicArticleLink', foreignKey: 'topicId' },
-      { model: 'TopicClusterLink', foreignKey: 'topicId' },
-    ],
+    cascade: [{ model: 'TopicArticleLink', foreignKey: 'topicId' }],
   },
   {
     model: 'UserTopic',
@@ -164,9 +158,6 @@ export const RETENTION_RULES: RetentionRule[] = [
     },
     // A backlog of unstamped rows can carry hundreds of links each.
     maxPerRun: 500,
-    cascade: [
-      { model: 'TopicArticleLink', foreignKey: 'topicId' },
-      { model: 'TopicClusterLink', foreignKey: 'topicId' },
-    ],
+    cascade: [{ model: 'TopicArticleLink', foreignKey: 'topicId' }],
   },
 ];

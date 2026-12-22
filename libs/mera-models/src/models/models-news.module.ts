@@ -16,10 +16,6 @@ import {
 } from './state-machine-fetch-publication.model';
 import { NewsArticle, NewsArticleSchema } from './news-article.model';
 import {
-  TopicClusterLink,
-  TopicClusterLinkSchema,
-} from './topic-cluster-link.model';
-import {
   TopicArticleLink,
   TopicArticleLinkSchema,
 } from './topic-article-link.model';
@@ -62,7 +58,6 @@ import {
       },
       { name: NewsArticle.name, schema: NewsArticleSchema },
       // Edge models for topic graph (anonymous, keyed by topic text)
-      { name: TopicClusterLink.name, schema: TopicClusterLinkSchema },
       { name: TopicArticleLink.name, schema: TopicArticleLinkSchema },
       // Cluster-article relationship (many-to-many with confidence)
       { name: ClusterArticleLink.name, schema: ClusterArticleLinkSchema },

@@ -77,7 +77,7 @@ describe('link-topic-to-clusters recall', () => {
       await h.connection.collection('topic-cluster-link').countDocuments({
         topicId,
       }),
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it('a second run adds only the new matches and keeps the first confidence', async () => {

@@ -34,8 +34,6 @@ export interface OrphanCleanupResult {
   // (`lastRequestedAt`), not by an orphan anti-join.
   orphanTopicsDeleted: number;
   orphanTopicArticleLinksDeleted: number;
-  orphanTopicClusterLinksDeleted: number;
-  orphanTopicClusterLinksByClusterDeleted: number;
   // Set when the orphan phase is skipped (hourly schedule).
   skipped?: boolean;
 }
@@ -43,8 +41,6 @@ export interface OrphanCleanupResult {
 const ZERO_ORPHAN_RESULT: OrphanCleanupResult = {
   orphanTopicsDeleted: 0,
   orphanTopicArticleLinksDeleted: 0,
-  orphanTopicClusterLinksDeleted: 0,
-  orphanTopicClusterLinksByClusterDeleted: 0,
   skipped: true,
 };
 
@@ -137,11 +133,10 @@ export class DataRetentionSweepService {
    *
    * TOPIC SEMANTICS: `UserTopic` is an ANONYMOUS,
    * text-keyed cache shared by all clients; NOTHING references a topic from a
-   * user. Topic
-   * lifetime is therefore governed purely by the age-based `UserTopic` rule in
-   * RETENTION_RULES (`lastRequestedAt`, 14 days), which cascades to both link
-   * tables. This phase no longer deletes topics at all; it only reaps link rows
-   * whose parent `user-topic` document no longer exists.
+   * user. Topic lifetime is therefore governed purely by the age-based
+   * `UserTopic` rule in RETENTION_RULES (`lastRequestedAt`, 14 days), which
+   * cascades to its article links. This phase no longer deletes topics at all;
+   * it only reaps link rows whose parent `user-topic` document no longer exists.
    *
    * IMPORTANT: ArticleFingerprint references PublicationSource via an OPTIONAL
    * `publicationSourceId`. The fingerprint is the dedup ledger (URL is what
@@ -153,38 +148,18 @@ export class DataRetentionSweepService {
   ): Promise<OrphanCleanupResult> {
     const UserTopic = this.connection.model('UserTopic');
     const TopicArticleLink = this.connection.model('TopicArticleLink');
-    const TopicClusterLink = this.connection.model('TopicClusterLink');
-    const NewsCluster = this.connection.model('NewsCluster');
 
     // Orphan UserTopics are not handled here: there is no user↔topic link to
     // check against, so they expire by the age-based `UserTopic` rule.
     const orphanTopicsDeleted = 0;
 
-    // Rows whose parent topic no longer exists. Each table is checked on its
-    // own so topicIds unique to one table aren't missed.
+    // Rows whose parent topic no longer exists.
     const orphanTopicArticleLinksDeleted = await this.deleteOrphanLinks(
       TopicArticleLink,
       'topicId',
       UserTopic,
       signal,
     );
-    const orphanTopicClusterLinksDeleted = await this.deleteOrphanLinks(
-      TopicClusterLink,
-      'topicId',
-      UserTopic,
-      signal,
-    );
-
-    // TopicClusterLink whose clusterId no longer points at a live cluster.
-    // Without this pass, `cluster_count` over-reports because countDocuments on
-    // TopicClusterLink doesn't validate the clusterId target.
-    const orphanTopicClusterLinksByClusterDeleted =
-      await this.deleteOrphanLinks(
-        TopicClusterLink,
-        'clusterId',
-        NewsCluster,
-        signal,
-      );
 
     // NOTE: the previous "ArticleFingerprint with dangling publicationSourceId
     // → $unset" pass was removed. It scanned the entire (1M+ row) fingerprint
@@ -195,8 +170,6 @@ export class DataRetentionSweepService {
     const result: OrphanCleanupResult = {
       orphanTopicsDeleted,
       orphanTopicArticleLinksDeleted,
-      orphanTopicClusterLinksDeleted,
-      orphanTopicClusterLinksByClusterDeleted,
     };
 
     this.logger.log(`Orphan cleanup: ${JSON.stringify(result)}`);

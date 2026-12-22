@@ -29,8 +29,8 @@ export class NewsCluster {
   clusterSize?: number | null;
 
   // Populated only when this cluster is fetched in the context of a specific
-  // user topic (e.g. `newsClusters(userTopicId: ...)`). Carries the
-  // TopicClusterLink confidence so the client can show match strength.
+  // user topic (e.g. `newsClusters(userTopicId: ...)`). Carries the topic
+  // match confidence so the client can show match strength.
   @Field(() => Float, { nullable: true })
   topicConfidence?: number | null;
 

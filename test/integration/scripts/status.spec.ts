@@ -2,7 +2,7 @@ import { ConfigModule } from '@nestjs/config';
 import { MongooseModule, getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import type { INestApplicationContext } from '@nestjs/common';
-import type { Connection } from 'mongoose';
+import { Types, type Connection } from 'mongoose';
 import { StatusCommand } from '../../../apps/mera-scripts/src/commands/status/status.command';
 import { StatusModule } from '../../../apps/mera-scripts/src/commands/status/status.module';
 import {
@@ -55,7 +55,7 @@ describe('status command', () => {
       'feeds: 0 active, 0 inactive, 0 refused',
       'articles in the last 48 hours: 0 stored, 0 embedded',
       'clusters: 0',
-      'topics: 0, linked to clusters: 0',
+      'topics: 0, linked to articles: 0',
       'last topic link run: none',
       'headline editions: 0, newest never',
       'check failed: nothing at the embedded stage yet',
@@ -77,6 +77,24 @@ describe('status command', () => {
     expect(lines).toContain(
       'articles in the last 48 hours: 2 stored, 1 embedded',
     );
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('passes the linked check with a linked topic and no clusters', async () => {
+    const db = connection.db!;
+    const topicId = new Types.ObjectId();
+    for (const articleId of [new Types.ObjectId(), new Types.ObjectId()]) {
+      await db
+        .collection('topic-article-link')
+        .insertOne({ topicId, articleId });
+    }
+    await db
+      .collection('state-machine-link-topics-to-clusters')
+      .insertOne({ status: 'enqueue_success', createdAt: new Date() });
+
+    await run('linked');
+
+    expect(lines).toContain('topics: 0, linked to articles: 1');
     expect(process.exitCode).toBeUndefined();
   });
 

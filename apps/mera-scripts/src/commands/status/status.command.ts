@@ -60,7 +60,7 @@ export class StatusCommand extends CommandRunner {
       ]);
     const [topics, linkedTopics] = await Promise.all([
       count('user-topic'),
-      db.collection('topic-cluster-link').distinct('topicId'),
+      db.collection('topic-article-link').distinct('topicId'),
     ]);
     const lastRun = await db
       .collection('state-machine-link-topics-to-clusters')
@@ -83,7 +83,7 @@ export class StatusCommand extends CommandRunner {
     );
     console.log(`clusters: ${clusters}`);
     console.log(
-      `topics: ${topics}, linked to clusters: ${linkedTopics.length}`,
+      `topics: ${topics}, linked to articles: ${linkedTopics.length}`,
     );
     console.log(
       `last topic link run: ${
