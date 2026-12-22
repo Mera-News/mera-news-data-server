@@ -173,6 +173,23 @@ describe('translate stage', () => {
       expect(lines.join('\n')).toContain('passthrough=1');
     });
 
+    it('sends a short item the detector leans to another language on', async () => {
+      const id = await seed(
+        {
+          title:
+            'Prep\u00e1rese para el Evento \u201cWild West Days\u201d el S\u00e1bado',
+          description: '',
+        },
+        'en',
+      );
+      await translate(id);
+
+      expect(provider.sent).toHaveLength(1);
+      expect((await entry(id))?.embedding_text_source).toBe(
+        'english_translation',
+      );
+    });
+
     it('still sends a short Hindi title and a long German text', async () => {
       const hindi = await seed(
         { title: 'नगर परिषद ने समय सारणी मंज़ूर की', description: '' },

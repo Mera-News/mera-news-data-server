@@ -258,11 +258,13 @@ export class LanguageDetectionService implements OnModuleInit {
   private readonly logger = new Logger(LanguageDetectionService.name);
   private cldFactory: CldFactory | null = null;
   private cldIdentifier: LanguageIdentifier | null = null;
+  private anyLengthIdentifier: LanguageIdentifier | null = null;
 
   async onModuleInit() {
     try {
       this.cldFactory = await loadModule();
       this.cldIdentifier = this.cldFactory.create();
+      this.anyLengthIdentifier = this.cldFactory.create(0);
       this.logger.log('CLD3 language detector loaded');
     } catch (error) {
       this.logger.error('Failed to load CLD3 module:', error);
@@ -332,6 +334,16 @@ export class LanguageDetectionService implements OnModuleInit {
     }
     if (script === 'cjk') return 'zh';
     return null;
+  }
+
+  /**
+   * CLD3's most likely language for a text of any length, however unsure, as a
+   * base code. Too weak to label an article with; `null` when there is none.
+   */
+  bestGuess(text: string): string | null {
+    const guess = this.anyLengthIdentifier?.findLanguage(text);
+    const language = guess?.language as string | undefined;
+    return language && language !== 'und' ? baseLanguage(language) : null;
   }
 
   /** Raw CLD3 detection with the original reliability/`und` guards. */

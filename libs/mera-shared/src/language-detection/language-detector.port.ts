@@ -18,4 +18,6 @@ export interface LanguageDetector {
    * guess against an expected English answers `null`.
    */
   detect(text: string, expected?: string | null): string | null;
+  /** The most likely language however short or unsure the text, or `null`. */
+  bestGuess(text: string): string | null;
 }

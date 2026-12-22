@@ -330,8 +330,8 @@ If you run Redis another way, set `maxmemory-policy noeviction` in its configura
 - `TRANSLATION_PROVIDER=none` keeps every article in its own language. Nothing is sent anywhere
   for translation.
 - `TRANSLATION_PROVIDER=gemini` translates titles and descriptions it cannot confirm are English
-  to English with Gemini. Short Latin-script items from English feeds count as English. Set
-  `GEMINI_API_KEY`.
+  to English with Gemini. A short item from an English feed counts as English when the
+  language detector's best guess says so. Set `GEMINI_API_KEY`.
 
 ## 8. Your settings
 

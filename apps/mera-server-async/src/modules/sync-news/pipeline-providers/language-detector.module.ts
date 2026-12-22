@@ -19,6 +19,7 @@ import { LanguageDetectionModule } from '../../shared-utilities/language-detecti
       useFactory: (svc: LanguageDetectionService): LanguageDetector => ({
         detect: (text: string, expected?: string | null) =>
           svc.detectLanguage(text, expected),
+        bestGuess: (text: string) => svc.bestGuess(text),
       }),
       inject: [LanguageDetectionService],
     },
