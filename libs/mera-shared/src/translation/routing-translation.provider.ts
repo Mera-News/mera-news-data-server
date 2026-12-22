@@ -414,11 +414,16 @@ export class RoutingTranslationProvider implements TranslationProvider {
     );
     const release = await this.orSem.acquire(waitCap, signal);
     if (!release) return fb(signal?.aborted ? 'timeout' : 'capacity');
+    // Set only once a call really starts: an open breaker makes none.
+    let started: number | undefined;
+    let ok = false;
     try {
       if (!fits()) return fb('deadline');
-      const result = await this.breaker.execute(() =>
-        this.openrouter.translate(items, { signal, deadlineAt }),
-      );
+      const result = await this.breaker.execute(() => {
+        started = this.now();
+        return this.openrouter.translate(items, { signal, deadlineAt });
+      });
+      ok = true;
       return { result };
     } catch (err) {
       if (err instanceof BrokenCircuitError) return fb('circuit_open');
@@ -426,6 +431,14 @@ export class RoutingTranslationProvider implements TranslationProvider {
         return fb(err.reason, err.status);
       return fb('network');
     } finally {
+      if (started !== undefined) {
+        this.logger.info('translation_openrouter_call', {
+          ms: this.now() - started,
+          items: items.length,
+          inFlight: this.orSem.inUse,
+          ok,
+        });
+      }
       release();
     }
   }

@@ -12,11 +12,13 @@ export interface TranslatedText {
  * translate.mjs` `buildPrompt`), so an edit here is a model-behaviour change
  * for Gemini and OpenRouter at once; a fixture test pins the bytes.
  * `sourceLang` goes in raw (the CLD3 code), never the routing-normalised one.
+ * The ids sent are positions in the batch ("1", "2", ...), which cost the model
+ * far fewer tokens than article ids; both parsers map them back.
  */
 export function buildTranslationPrompt(items: TranslateInput[]): string {
   const lang = items[0]?.sourceLang ?? 'unknown';
-  const payload = items.map((i) => ({
-    id: i.id,
+  const payload = items.map((i, index) => ({
+    id: String(index + 1),
     title: i.title,
     description: i.description,
   }));
@@ -31,17 +33,26 @@ export function buildTranslationPrompt(items: TranslateInput[]): string {
   ].join('\n');
 }
 
+/** The article a reply id names: the id is its position in the batch. */
+function itemAt(
+  id: unknown,
+  items: TranslateInput[],
+): TranslateInput | undefined {
+  if (typeof id !== 'string' && typeof id !== 'number') return undefined;
+  const n = Number(id);
+  // "01" and "1.0" are not ids that were sent.
+  return String(n) === String(id) ? items[n - 1] : undefined;
+}
+
 /**
  * Gemini's strict parse: the text must JSON.parse to a bare array; keep only
- * input ids, each exactly once; extra, duplicate and ill-typed rows are
+ * sent ids, each exactly once; extra, duplicate and ill-typed rows are
  * ignored. Gemini honours `responseSchema`, so it gets no leniency.
  */
 export function parseAlignedTranslations(
   text: string,
   items: TranslateInput[],
 ): Map<string, TranslatedText> {
-  const inputIds = new Set(items.map((i) => i.id));
-  const seen = new Set<string>();
   const byId = new Map<string, TranslatedText>();
   let arr: unknown;
   try {
@@ -56,11 +67,10 @@ export function parseAlignedTranslations(
       title_en?: unknown;
       description_en?: unknown;
     };
-    const id = typeof r?.id === 'string' ? r.id : undefined;
-    if (!id || !inputIds.has(id) || seen.has(id)) continue;
+    const id = itemAt(r?.id, items)?.id;
+    if (id === undefined || byId.has(id)) continue;
     if (typeof r.title_en !== 'string' || typeof r.description_en !== 'string')
       continue;
-    seen.add(id);
     byId.set(id, { title_en: r.title_en, description_en: r.description_en });
   }
   return byId;
@@ -117,8 +127,6 @@ export function parseLenientTranslations(
   text: string,
   items: TranslateInput[],
 ): Map<string, TranslatedText> {
-  const sourceById = new Map(items.map((i) => [i.id, i]));
-  const seen = new Set<string>();
   const byId = new Map<string, TranslatedText>();
   let arr: unknown;
   try {
@@ -130,17 +138,15 @@ export function parseLenientTranslations(
   for (const row of arr) {
     if (!row || typeof row !== 'object') continue;
     const r = row as Record<string, unknown>;
-    const id = typeof r.id === 'string' ? r.id : undefined;
-    const source = id ? sourceById.get(id) : undefined;
-    if (!id || !source || seen.has(id)) continue;
+    const source = itemAt(r.id, items);
+    if (!source || byId.has(source.id)) continue;
     const title = 'title_en' in r ? r.title_en : r.title;
     const description =
       'description_en' in r ? r.description_en : r.description;
     if (typeof title !== 'string' || typeof description !== 'string') continue;
     const trimmed = title.trim();
     if (!trimmed || trimmed === (source.title ?? '').trim()) continue;
-    seen.add(id);
-    byId.set(id, { title_en: title, description_en: description });
+    byId.set(source.id, { title_en: title, description_en: description });
   }
   return byId;
 }

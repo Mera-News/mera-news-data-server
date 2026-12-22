@@ -82,6 +82,37 @@ interface ChatCompletion {
   error?: { code?: number | string; message?: string };
 }
 
+const STRING = { type: 'string' };
+
+/** The reply shape a host has to hold to, so quotes come back escaped. */
+const RESPONSE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'translations',
+    strict: true,
+    schema: {
+      type: 'object',
+      properties: {
+        articles: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: STRING,
+              title_en: STRING,
+              description_en: STRING,
+            },
+            required: ['id', 'title_en', 'description_en'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['articles'],
+      additionalProperties: false,
+    },
+  },
+};
+
 const RETRY_AFTER_CAP_MS = 10_000;
 const BACKOFF_BASE_MS = 1_000;
 
@@ -151,6 +182,7 @@ export class OpenRouterTranslationService {
           : {}),
       },
       messages: [{ role: 'user', content: buildTranslationPrompt(items) }],
+      response_format: RESPONSE_FORMAT,
     });
   }
 

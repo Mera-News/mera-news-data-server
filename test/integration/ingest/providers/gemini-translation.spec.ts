@@ -43,7 +43,7 @@ describe('Gemini translation adapter (developer transport)', () => {
         });
         return reply(
           JSON.stringify([
-            { id: 'a1', title_en: 'Hello', description_en: 'World' },
+            { id: '1', title_en: 'Hello', description_en: 'World' },
           ]),
         );
       }),
@@ -60,7 +60,7 @@ describe('Gemini translation adapter (developer transport)', () => {
     const { contents, generationConfig, safetySettings } = seen[0].body;
     expect(contents[0].role).toBe('user');
     expect(contents[0].parts[0].text).toContain(
-      JSON.stringify([{ id: 'a1', title: 'Hola', description: 'Mundo' }]),
+      JSON.stringify([{ id: '1', title: 'Hola', description: 'Mundo' }]),
     );
     expect(generationConfig.responseMimeType).toBe('application/json');
     expect(generationConfig.responseSchema.items.required).toEqual([
@@ -85,5 +85,53 @@ describe('Gemini translation adapter (developer transport)', () => {
         reason: 'id_misalignment',
       },
     ]);
+  });
+
+  // Each article's own id is the other one's position.
+  const pair = [
+    { ...item, id: '2', title: 'Uno' },
+    { ...item, id: '1', title: 'Dos' },
+  ];
+  const row = (id: string, title: string) => ({
+    id,
+    title_en: title,
+    description_en: 'World',
+  });
+
+  it('puts replies that come back in reversed order on the right articles', async () => {
+    server.use(
+      http.post(URL_, () =>
+        reply(JSON.stringify([row('2', 'Two'), row('1', 'One')])),
+      ),
+    );
+
+    const out = await service().translateBatch(pair);
+
+    expect(out.map((o) => o.title_en)).toEqual(['One', 'Two']);
+  });
+
+  it('takes a repeated id once and retries the article left without a reply alone', async () => {
+    const prompts: string[] = [];
+    server.use(
+      http.post(URL_, async ({ request }) => {
+        const body = (await request.json()) as any;
+        prompts.push(body.contents[0].parts[0].text);
+        return reply(
+          JSON.stringify(
+            prompts.length === 1
+              ? [row('1', 'One'), row('1', 'Again'), row('3', 'Three')]
+              : [row('1', 'Two')],
+          ),
+        );
+      }),
+    );
+
+    const out = await service().translateBatch(pair);
+
+    expect(out.map((o) => o.title_en)).toEqual(['One', 'Two']);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(
+      JSON.stringify([{ id: '1', title: 'Dos', description: 'Mundo' }]),
+    );
   });
 });
