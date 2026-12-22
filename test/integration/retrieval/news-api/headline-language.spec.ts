@@ -1,6 +1,9 @@
+import { CACHE_MANAGER, type Cache } from '@nestjs/cache-manager';
 import { bootNewsApi, type NewsApi } from '../support/boot-news-api';
 import {
+  hoursAgo,
   seedArticle,
+  seedCluster,
   seedHeadlineEdition,
   seedSource,
 } from '../support/fixtures';
@@ -18,7 +21,11 @@ describe('For You headline stories for a reader language', () => {
     api = await bootNewsApi();
   });
   afterAll(() => api.close());
-  beforeEach(() => api.resetDb());
+  beforeEach(async () => {
+    await api.resetDb();
+    // The candidate list is cached for 10 minutes, across tests too.
+    await api.app.get<Cache>(CACHE_MANAGER).clear();
+  });
 
   async function seed() {
     const source = await seedSource(api.connection);
@@ -56,6 +63,30 @@ describe('For You headline stories for a reader language', () => {
     const fr = await api.gql<Result>(QUERY, { l: 'fr' });
     expect(fr.body.errors).toBeUndefined();
     expect(ids(fr)).toEqual([aEn, c]);
+  });
+
+  /** One clustered article outside the edition, so a live answer differs. */
+  async function seedAged(hours: number) {
+    const { aEn, b } = await seed();
+    const source = await seedSource(api.connection);
+    const live = await seedArticle(api.connection, { source });
+    const other = await seedArticle(api.connection, { source });
+    await seedCluster(api.connection, [live, other]);
+    await api.connection
+      .collection('headline-edition')
+      .updateOne({}, { $set: { builtAt: hoursAgo(hours) } });
+    return { edition: [aEn, b], live: String(live), other: String(other) };
+  }
+
+  it('serves an edition whose rebuild is late instead of computing headlines live', async () => {
+    const { edition } = await seedAged(11);
+    expect(ids(await api.gql<Result>(QUERY, {}))).toEqual(edition);
+  });
+
+  it('computes headlines live once the edition is over 12 hours old', async () => {
+    const { live, other } = await seedAged(13);
+    const answer = ids(await api.gql<Result>(QUERY, {}));
+    expect([live, other]).toContain(answer[0]);
   });
 
   it('rejects a language that is not a base tag', async () => {

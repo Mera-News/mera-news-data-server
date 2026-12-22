@@ -73,12 +73,18 @@ export type PublisherArticleSort = 'TOP_HEADLINES' | 'NEWEST';
 const TOP_HEADLINES_CACHE_TTL_MS = 10 * 60 * 1000;
 /**
  * How old a `headline-edition` doc may be before the persona headline path
- * stops trusting it and falls back to the live aggregation. Editions are
- * rebuilt once per clustering run (hourly, :20 cron), so this allows roughly
- * two build cycles plus slack. Overridable via
+ * stops trusting it and falls back to the live aggregation. The live
+ * aggregation can outlast the caller's timeout, so a late edition is the
+ * better answer: at 12 hours every article in its 24h list is still stored
+ * (articles live at least 48h). Overridable via
  * `HEADLINE_EDITION_MAX_AGE_MINUTES`.
  */
-const HEADLINE_EDITION_MAX_AGE_MINUTES = 150;
+const HEADLINE_EDITION_MAX_AGE_MINUTES = 12 * 60;
+/**
+ * Editions are rebuilt once per clustering run (hourly, :20 cron). Past two
+ * build cycles plus slack the rebuild is late, and serving one logs a warning.
+ */
+const HEADLINE_EDITION_LATE_MS = 150 * 60 * 1000;
 
 /**
  * Compound keyset cursor for the "top headlines" sort
@@ -785,6 +791,14 @@ export class NewsArticleService {
         )}m) — falling back to the live aggregation`,
       );
       return null;
+    }
+
+    if (ageMs > HEADLINE_EDITION_LATE_MS) {
+      this.logger.warn(
+        `topHeadlineCandidates: serving a late headline-edition for scope ${scopeKey} (age ${Math.round(
+          ageMs / 60000,
+        )}m)`,
+      );
     }
 
     // `entries` is the 24h list, the view Explore defaults to, so both paths
