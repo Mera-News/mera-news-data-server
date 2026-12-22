@@ -7,6 +7,7 @@ on:
     paths:
       - local/**
       - libs/mera-shared/src/url/**
+      - libs/mera-shared/src/feed-meta/**
       - libs/mera-shared/src/config/env-choice.ts
       - apps/mera-server-async/src/utils/text-sanitizer.ts
       - apps/mera-server-async/src/modules/shared-utilities/language-detection/**

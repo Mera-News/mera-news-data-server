@@ -13,3 +13,10 @@ export {
 } from '../../../libs/mera-shared/src/url/public-egress.ts';
 export { stripUrlSecrets } from '../../../libs/mera-shared/src/url/strip-url-secrets.ts';
 export { sanitizeText } from '../../../apps/mera-server-async/src/utils/text-sanitizer.ts';
+export { feedText } from '../../../libs/mera-shared/src/feed-meta/feed-text.ts';
+export {
+  cleanItems,
+  feedEncoding,
+  keepTitleMarkupAsText,
+  stripFeedHtml,
+} from '../../../libs/mera-shared/src/feed-meta/feed-xml.ts';

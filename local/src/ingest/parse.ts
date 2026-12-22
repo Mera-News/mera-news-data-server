@@ -1,7 +1,12 @@
 // Feed bytes to items, as the full server reads them: the same parser and
 // options, the same charset choice, the same text clean-up and image choice.
+import { createRequire } from 'node:module';
 import Parser from 'rss-parser';
-import { sanitizeText } from './shared.ts';
+import { cleanItems, feedEncoding, feedText, keepTitleMarkupAsText, sanitizeText, stripFeedHtml } from './shared.ts';
+
+// The parser calls its helpers through this module object, so swapping one
+// function here covers every field it derives.
+createRequire(import.meta.url)('rss-parser/lib/utils').stripHtml = stripFeedHtml;
 
 type MediaCandidate = { url?: string; width?: string; $?: { url?: string; width?: string } };
 
@@ -43,33 +48,23 @@ export class FeedParseError extends Error {
   }
 }
 
-const parser = new Parser<Record<string, unknown>, RawItem>({
-  customFields: {
-    item: [
-      ['dc:creator', 'creator'],
-      ['media:thumbnail', 'mediaThumbnail', { keepArray: true }],
-      ['media:content', 'mediaContent', { keepArray: true }],
-    ],
-  },
-});
+// One parser per feed: after malformed XML the underlying parser keeps its
+// error state, and the next malformed feed runs without stopping.
+const createParser = () =>
+  new Parser<Record<string, unknown>, RawItem>({
+    customFields: {
+      item: [
+        ['dc:creator', 'creator'],
+        ['media:thumbnail', 'mediaThumbnail', { keepArray: true }],
+        ['media:content', 'mediaContent', { keepArray: true }],
+      ],
+    },
+  });
 
-const ALIASES: Record<string, string> = {
-  'latin-1': 'iso-8859-1',
-  latin1: 'iso-8859-1',
-  cp1252: 'windows-1252',
-  ascii: 'utf-8',
-  'us-ascii': 'utf-8',
-};
-
-/** The charset from the Content-Type header, else the XML prolog, else UTF-8. */
+/** The bytes as text, in the charset the full server would choose. */
 export function decodeFeed(bytes: Uint8Array, contentType: string | null): string {
-  let encoding =
-    contentType?.match(/charset\s*=\s*["']?([^\s;"']+)/i)?.[1] ??
-    new TextDecoder('latin1').decode(bytes.subarray(0, 200)).match(/<\?xml[^>]+encoding\s*=\s*["']([^"']+)["']/i)?.[1] ??
-    'utf-8';
-  encoding = encoding.toLowerCase();
   try {
-    return new TextDecoder(ALIASES[encoding] ?? encoding).decode(bytes);
+    return new TextDecoder(feedEncoding(bytes, contentType)).decode(bytes);
   } catch {
     return new TextDecoder('utf-8').decode(bytes);
   }
@@ -94,13 +89,14 @@ function widestMedia(candidate: RawItem['mediaContent']): string | undefined {
 }
 
 export async function parseFeed(bytes: Uint8Array, contentType: string | null): Promise<ParsedFeed> {
-  let feed: Awaited<ReturnType<typeof parser.parseString>>;
+  let feed: Awaited<ReturnType<ReturnType<typeof createParser>['parseString']>>;
   try {
-    feed = await parser.parseString(decodeFeed(bytes, contentType));
+    feed = await createParser().parseString(keepTitleMarkupAsText(decodeFeed(bytes, contentType)));
   } catch (error) {
     throw new FeedParseError('not_rss', `Not an RSS or Atom feed: ${(error as Error).message.split('\n')[0]}`);
   }
   if (!feed?.items?.length) throw new FeedParseError('empty_feed', 'The feed has no items.');
+  cleanItems(feed.items as unknown as Record<string, unknown>[]);
   const items: FeedItem[] = [];
   let skipped = 0;
   for (const item of feed.items) {
@@ -118,5 +114,6 @@ export async function parseFeed(bytes: Uint8Array, contentType: string | null): 
       imageUrl: widestMedia(item.mediaContent) ?? item.enclosure?.url ?? widestMedia(item.mediaThumbnail) ?? null,
     });
   }
-  return { title: sanitizeText(feed.title) || null, language: (feed as { language?: string }).language?.trim() || null, items, skipped };
+  const language = feedText((feed as { language?: unknown }).language) ?? null;
+  return { title: sanitizeText(feedText(feed.title)) || null, language, items, skipped };
 }

@@ -94,3 +94,42 @@ describe('feed items, as the full server reads them', () => {
     await assert.rejects(parseFeed(encode('<rss version="2.0"><channel><title>t</title></channel></rss>'), null), (e: Error & { code?: string }) => e.code === 'empty_feed');
   });
 });
+
+describe('odd feeds', () => {
+  const rss = (items: string, language = 'en') =>
+    `<?xml version="1.0"?><rss version="2.0"><channel><title>Odd</title><language>${language}</language>${items}</channel></rss>`;
+  const good = '<item><title>A good story</title><link>https://odd.example.test/good</link></item>';
+
+  it('keeps a feed whose items and language hold elements, not text', async () => {
+    const odd = `<item><title type="html"/><link>https://odd.example.test/no-title</link></item>
+      <item><title>Odd link</title><link><a>q</a></link></item>
+      <item><title>Odd date</title><link>https://odd.example.test/date</link><pubDate><b>q</b></pubDate></item>`;
+    const parsed = await parseFeed(encode(rss(odd + good, '<a/>')), null);
+    assert.deepEqual(parsed.items.map((i) => i.title), ['Odd date', 'A good story']);
+    assert.equal(parsed.items[0]!.pubDate, null);
+    assert.equal(parsed.skipped, 2);
+    assert.equal(parsed.language, null);
+  });
+
+  it('reads UTF-16 by its byte order mark, whatever the header says', async () => {
+    const bytes = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(rss(good), 'utf16le')]);
+    const { items } = await parseFeed(bytes, 'application/xml; charset=utf-8');
+    assert.equal(items[0]!.title, 'A good story');
+  });
+
+  it('keeps the words of a title with tags', async () => {
+    const item = '<item><title>A <b>bold</b> move</title><link>https://odd.example.test/bold</link></item>';
+    const { items } = await parseFeed(encode(rss(item)), null);
+    assert.equal(items[0]!.title, 'A bold move');
+  });
+
+  it('reads a good feed after a malformed one', async () => {
+    const broken = encode(`<rss version="2.0"><channel><item></wrong>${'<a></b>'.repeat(20_000)}`);
+    await assert.rejects(parseFeed(broken, null));
+    const started = Date.now();
+    await assert.rejects(parseFeed(broken, null));
+    assert.ok(Date.now() - started < 2_000);
+    const { items } = await parseFeed(encode(rss(good)), null);
+    assert.equal(items.length, 1);
+  });
+});
