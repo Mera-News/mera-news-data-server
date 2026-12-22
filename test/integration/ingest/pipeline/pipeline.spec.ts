@@ -77,6 +77,32 @@ const SHORT_FRENCH: Item = {
     'Le conseil a vot\u00e9 mardi pour ajouter deux travers\u00e9es en soir\u00e9e au service de ferry de l\u2019\u00eele.',
 };
 
+// CLD3 reads this English cricket report as Shona (about 0.85).
+const MISREAD_ENGLISH: Item = {
+  title:
+    'Tinashe Kamunhukamwe and Takudzwa Chirimuuta star as Mashonaland thump Matabeleland by 48 runs',
+  description: 'Rahmanullah Gurbaz takes four wickets for the winners',
+};
+const SPANISH: Item = {
+  title:
+    'El ayuntamiento aprob\u00f3 ayer la compra de cuarenta autobuses el\u00e9ctricos',
+  description:
+    'Los autobuses cubrir\u00e1n las l\u00edneas urbanas de la ciudad tras un largo debate entre los grupos.',
+};
+const ITALIAN: Item = {
+  title:
+    'Il consiglio comunale ha approvato ieri l\u2019acquisto di quaranta autobus elettrici',
+  description:
+    'I mezzi serviranno le linee urbane della citt\u00e0 dopo un lungo dibattito tra i gruppi politici.',
+};
+// Serbian that CLD3 reads as Croatian (about 0.5).
+const SERBIAN: Item = {
+  title:
+    'Novi Sad: Policija uhapsila dvojicu osumnji\u010denih za kra\u0111u automobila.',
+  description:
+    'Mu\u0161karci su privedeni u centru grada i bi\u0107e saslu\u0161ani u tu\u017eila\u0161tvu.',
+};
+
 describe('ingest pipeline', () => {
   let h: Harness;
   beforeAll(async () => {
@@ -156,8 +182,8 @@ describe('ingest pipeline', () => {
     }
   });
 
-  /** Ingests one item from a fresh feed and returns the stored article. */
-  async function ingestOne(host: string, language: string, item: Item) {
+  /** Ingests a fresh feed and returns its last item's stored article. */
+  async function ingest(host: string, language: string, items: Item[]) {
     const model = <T>(name: string) =>
       h.app.get<Model<T>>(getModelToken(name), { strict: false });
     const publisher = await model<NewsPublisher>(NewsPublisher.name).create({
@@ -175,7 +201,7 @@ describe('ingest pipeline', () => {
     });
     server.use(
       http.get(`https://${host}/rss.xml`, () =>
-        HttpResponse.text(feedXml(host, language, [item]), {
+        HttpResponse.text(feedXml(host, language, items), {
           headers: { 'content-type': 'application/rss+xml' },
         }),
       ),
@@ -190,9 +216,12 @@ describe('ingest pipeline', () => {
       await h.drain(stage);
     }
     return model<NewsArticle>(NewsArticle.name)
-      .findOne({ article_url: `https://${host}/story-0` })
+      .findOne({ article_url: `https://${host}/story-${items.length - 1}` })
       .lean();
   }
+
+  const ingestOne = (host: string, language: string, item: Item) =>
+    ingest(host, language, [item]);
 
   it('passes a short English item through untranslated when title and description together are long enough to detect', async () => {
     const article = await ingestOne(
@@ -212,6 +241,37 @@ describe('ingest pipeline', () => {
     );
     expect(article?.embedding_text_source).toBe('english_translation');
     expect(article?.original_language_code).toBe('fr');
+  });
+
+  it('keeps a declared Serbian label when the detector leans to Croatian', async () => {
+    const article = await ingestOne('sr.example.test', 'sr', SERBIAN);
+    expect(article?.original_language_code).toBe('sr');
+    expect(article?.embedding_text_source).toBe('english_translation');
+  });
+
+  it('keeps an English label when the detector is unsure of another language', async () => {
+    const article = await ingest('misread.example.test', 'en', [
+      ENGLISH[0],
+      MISREAD_ENGLISH,
+    ]);
+    expect(article?.original_language_code).toBe('en');
+  });
+
+  it('relabels a clearly Spanish item on an English feed', async () => {
+    const article = await ingest('es-on-en.example.test', 'en', [
+      ENGLISH[0],
+      SPANISH,
+    ]);
+    expect(article?.original_language_code).toBe('es');
+  });
+
+  it('passes a clearly English item on an Italian feed through', async () => {
+    const article = await ingest('en-on-it.example.test', 'it', [
+      ITALIAN,
+      ENGLISH[0],
+    ]);
+    expect(article?.original_language_code).toBe('en');
+    expect(article?.embedding_text_source).toBe('english_original');
   });
 
   it('still translates an English item too short to detect even when joined', async () => {

@@ -711,6 +711,11 @@ export class LoadRSSFeedService {
     try {
       // Set feed_language_code from RSS metadata (if available)
       const feedLanguageCode = result.language_code?.trim() || null;
+      // English declarations are unreliable (publishers often leave the default
+      // unchanged), so only a non-English one counts as evidence.
+      const declaredLanguage = feedLanguageCode?.toLowerCase().startsWith('en')
+        ? null
+        : feedLanguageCode;
 
       // Try detecting language from the first few articles — first may have ambiguous text
       let detectedLanguageCode: string | null = null;
@@ -726,8 +731,10 @@ export class LoadRSSFeedService {
         if (!textToAnalyze.trim()) continue;
 
         try {
-          detectedLanguageCode =
-            this.languageDetectionService.detectLanguage(textToAnalyze);
+          detectedLanguageCode = this.languageDetectionService.detectLanguage(
+            textToAnalyze,
+            declaredLanguage,
+          );
           if (detectedLanguageCode) break;
         } catch (detectError) {
           this.logger.warn(
@@ -737,13 +744,8 @@ export class LoadRSSFeedService {
       }
 
       // Fall back to RSS feed language if CLD3 failed and feed declares a non-English language.
-      // English declarations are unreliable — publishers often leave the default unchanged.
-      if (
-        !detectedLanguageCode &&
-        feedLanguageCode &&
-        !feedLanguageCode.toLowerCase().startsWith('en')
-      ) {
-        detectedLanguageCode = feedLanguageCode;
+      if (!detectedLanguageCode && declaredLanguage) {
+        detectedLanguageCode = declaredLanguage;
         this.logger.log(
           `Using RSS feed language code '${feedLanguageCode}' for ${publicationSource.publication_name} (CLD3 detection failed)`,
         );

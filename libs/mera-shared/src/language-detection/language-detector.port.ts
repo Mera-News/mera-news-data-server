@@ -12,6 +12,10 @@
 export const LANGUAGE_DETECTOR = 'LANGUAGE_DETECTOR';
 
 export interface LanguageDetector {
-  /** Detect the language of `text`; `null` when unknown/unreliable/empty. */
-  detect(text: string): string | null;
+  /**
+   * Detect the language of `text`; `null` when unknown/unreliable/empty.
+   * `expected`, the language already known, wins over an unsure guess; a doubted
+   * guess against an expected English answers `null`.
+   */
+  detect(text: string, expected?: string | null): string | null;
 }

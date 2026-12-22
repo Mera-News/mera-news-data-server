@@ -8,7 +8,7 @@ import { LanguageDetectionModule } from '../../shared-utilities/language-detecti
  * {@link LanguageDetectionService}. The port lets the translate
  * processor depend on the interface, not the concrete CLD3 service. The CLD3
  * service itself is unchanged — this only adapts its `detectLanguage(text)`
- * method to the port's `detect(text)` shape.
+ * method to the port's `detect` shape.
  */
 @Global()
 @Module({
@@ -17,7 +17,8 @@ import { LanguageDetectionModule } from '../../shared-utilities/language-detecti
     {
       provide: LANGUAGE_DETECTOR,
       useFactory: (svc: LanguageDetectionService): LanguageDetector => ({
-        detect: (text: string) => svc.detectLanguage(text),
+        detect: (text: string, expected?: string | null) =>
+          svc.detectLanguage(text, expected),
       }),
       inject: [LanguageDetectionService],
     },

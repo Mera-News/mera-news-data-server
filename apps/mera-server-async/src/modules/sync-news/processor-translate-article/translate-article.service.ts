@@ -187,18 +187,20 @@ export class TranslateArticleService {
         continue;
       }
 
+      const known = article.original_language_code;
+      const detect = (text: string) => this.detector.detect(text, known);
+
       // A short kanji-only title is under CLD3's minBytes, so the script
       // fallback reads it as `zh`; a Japanese description overrules that.
-      const t = this.detector.detect(title);
+      const t = detect(title);
       const perField =
-        t === 'zh' && description && this.detector.detect(description) === 'ja'
+        t === 'zh' && description && detect(description) === 'ja'
           ? 'ja'
-          : t || this.detector.detect(description) || null;
+          : t || detect(description) || null;
       // Title and description are each tested first; under the detector's
       // minimum length both can come back empty, so the two are then tested
       // together (the text the feed-level detector uses).
-      const detected =
-        perField ?? this.detector.detect(`${title} ${description}`) ?? null;
+      const detected = perField ?? detect(`${title} ${description}`) ?? null;
 
       if (detected && detected.startsWith('en')) {
         passthrough++;

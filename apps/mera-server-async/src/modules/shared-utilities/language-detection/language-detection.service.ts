@@ -220,6 +220,33 @@ export function countKanaLetters(text: string): number {
   return text.match(KANA_LETTER)?.length ?? 0;
 }
 
+/** `pt-BR` -> `pt`; the two Norwegian standards count as `no`. */
+function baseLanguage(code: string): string {
+  const base = code.split(/[-_]/)[0].toLowerCase();
+  return base === 'nb' || base === 'nn' ? 'no' : base;
+}
+
+/**
+ * CLD3's answer weighed against the language already known. Under 0.9 it mostly
+ * flips between close languages (sr/hr/bs, id/ms) or misreads short English.
+ */
+function weigh(
+  guess: { language: string; probability: number } | null,
+  expected?: string | null,
+): string | null {
+  if (!guess) return null;
+  const { language, probability } = guess;
+  if (
+    !expected ||
+    probability >= 0.9 ||
+    baseLanguage(language) === baseLanguage(expected) ||
+    baseLanguage(language) === 'en'
+  ) {
+    return language;
+  }
+  return baseLanguage(expected) === 'en' ? null : expected;
+}
+
 /** True when CLD3's language guess is consistent with the dominant script. */
 export function isScriptConsistent(lang: string, script: Script): boolean {
   const expected = LANG_EXPECTED_SCRIPT[lang] ?? 'latin';
@@ -255,8 +282,11 @@ export class LanguageDetectionService implements OnModuleInit {
    *     one otherwise), else `zh`; the
    *     rest → `null` (upstream treats null as needs-translation / unknown).
    *  4. Mixed / no-dominant-script text falls through to raw CLD3.
+   *
+   * `expected` is the language already known for the text; it only weighs on an
+   * answer that is CLD3's own (see {@link weigh}), never on a script decision.
    */
-  detectLanguage(text: string): string | null {
+  detectLanguage(text: string, expected?: string | null): string | null {
     if (!text || text.trim().length === 0) {
       return null;
     }
@@ -274,15 +304,16 @@ export class LanguageDetectionService implements OnModuleInit {
       if (unique) return unique;
     }
 
-    const cld = this.runCld3(text);
+    const guess = this.runCld3(text);
+    const cld = guess?.language ?? null;
 
-    // 4. No dominant script (mixed / below threshold): trust CLD3 as-is.
-    if (!dominant) return cld;
+    // 4. No dominant script (mixed / below threshold): trust CLD3.
+    if (!dominant) return weigh(guess, expected);
 
     const script = dominant.script;
 
-    // 2. Latin: CLD3 behavior unchanged.
-    if (script === 'latin') return cld;
+    // 2. Latin: trust CLD3.
+    if (script === 'latin') return weigh(guess, expected);
 
     // 3. Ambiguous scripts: accept CLD3 only when script-consistent.
     // Kanji-heavy Japanese is CJK-dominant, so the kana override above misses
@@ -296,13 +327,17 @@ export class LanguageDetectionService implements OnModuleInit {
       // stories quote Korean names in hangul, and one feed's first items label it.
       if (cld === 'ko' || hangulShare(text) >= HANGUL_SHARE_FOR_KO) return 'ko';
     }
-    if (cld && isScriptConsistent(cld, script)) return cld;
+    if (cld && isScriptConsistent(cld, script)) {
+      return script === 'cjk' ? cld : weigh(guess, expected);
+    }
     if (script === 'cjk') return 'zh';
     return null;
   }
 
   /** Raw CLD3 detection with the original reliability/`und` guards. */
-  private runCld3(text: string): string | null {
+  private runCld3(
+    text: string,
+  ): { language: string; probability: number } | null {
     try {
       const result = this.cldIdentifier!.findLanguage(text);
 
@@ -310,7 +345,7 @@ export class LanguageDetectionService implements OnModuleInit {
         return null;
       }
 
-      return result.language;
+      return result;
     } catch (error) {
       this.logger.error('CLD3 language detection failed:', error);
       return null;
