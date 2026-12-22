@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Parser from 'rss-parser';
-import { decode } from 'he';
 import * as countries from 'i18n-iso-countries';
 import { PublicationSource } from '@mera/models/models/publication-source.model';
 import { ProxyEgressUnavailableError } from '@mera/shared';
@@ -8,6 +7,13 @@ import {
   redactAddress,
   scrubUrlsInText,
 } from '@mera/shared/url/strip-url-secrets';
+import { feedText } from '@mera/shared/feed-meta/feed-text';
+import {
+  cleanItems,
+  feedEncoding,
+  keepTitleMarkupAsText,
+  stripFeedHtml,
+} from '@mera/shared/feed-meta/feed-xml';
 import { AxiosService } from '../axios/axios.service';
 import { findEgressRefusal } from '@mera/shared/url/public-egress';
 import { FeedFetchError } from './feed-fetch-error';
@@ -21,48 +27,6 @@ import { FeedFetchError } from './feed-fetch-error';
 const FEED_ACCEPT =
   'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8';
 
-// The first two branches step over CDATA and comments, so a title tag quoted
-// inside one is never rewritten.
-const TITLE_OR_OPAQUE =
-  /<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|(<title(?:\s[^<>]*)?(?<!\/)>)((?:(?!<title)[\s\S]){0,2000}?)<\/title>/g;
-
-/**
- * Makes a title holding tags read as text. The XML parser otherwise turns it
- * into an object and loses the words inside the tags and their order.
- */
-function keepTitleMarkupAsText(xml: string): string {
-  return xml.replace(
-    TITLE_OR_OPAQUE,
-    (match: string, open?: string, body?: string) =>
-      open && body?.includes('<') && !/<!\[CDATA\[|\]\]>/.test(body)
-        ? `${open}<![CDATA[${body}]]></title>`
-        : match,
-  );
-}
-
-/** Longest feed string kept, in characters; dates get their own, shorter one. */
-const MAX_TEXT = 32_000;
-const MAX_DATE_TEXT = 200;
-const MAX_COMMENT_OPENERS = 50;
-const DATE_KEYS = new Set(['pubDate', 'isoDate', 'date']);
-
-/**
- * rss-parser's tag stripping with the same result, in one pass over the text.
- * Its own patterns rescan to the end from every "<" that never closes.
- */
-export function stripFeedHtml(html: string): string {
-  return html
-    .replace(
-      // Also consumes a run that cannot match, so it is never scanned twice.
-      /([^\n])<\/?(?:h|br|p|ul|ol|li|blockquote|section|table|tr|div)(?:[^>\r\u2028\u2029]+|>(?=\n))*(?:>([^\n]))?/g,
-      (match: string, before: string, after?: string) =>
-        after === undefined ? match : `${before}\n${after}`,
-    )
-    .replace(/<[^>\r\u2028\u2029]*(>)?/g, (match: string, closed?: string) =>
-      closed ? '' : match,
-    );
-}
-
 // The parser calls its helpers through this module object, so swapping one
 // function here covers every field it derives.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -70,39 +34,6 @@ const parserUtils = require('rss-parser/lib/utils') as {
   stripHtml: typeof stripFeedHtml;
 };
 parserUtils.stripHtml = stripFeedHtml;
-
-/**
- * Cuts one feed string to a safe size. Text sanitising slows with every comment
- * or CDATA opener times its length, and it decodes entities until none are
- * left, so a string with a flood of openers is dropped.
- */
-function boundText(text: string, max: number): string {
-  const cut = text.slice(0, max);
-  let plain = cut;
-  for (let pass = 0; plain.includes('&'); pass++) {
-    const next = decode(plain);
-    if (next === plain) break;
-    if (pass === 5) return '';
-    plain = next;
-  }
-  const openers = plain.split(/<!(?=--|\[CDATA\[)/).length - 1;
-  return openers > MAX_COMMENT_OPENERS ? '' : cut;
-}
-
-/** Bounds every string of a parsed item, in place. */
-function boundValue(value: unknown, max: number = MAX_TEXT): unknown {
-  if (typeof value === 'string') return boundText(value, max);
-  if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    for (const key of Object.keys(record)) {
-      record[key] = boundValue(
-        record[key],
-        DATE_KEYS.has(key) ? MAX_DATE_TEXT : max,
-      );
-    }
-  }
-  return value;
-}
 
 export interface RssFeedItem {
   title?: string;
@@ -430,7 +361,7 @@ export class RSSFeedService {
       const contentType = response.headers?.['content-type'] as
         | string
         | undefined;
-      const encoding = this.detectEncoding(contentType, rawBuffer);
+      const encoding = feedEncoding(rawBuffer, contentType);
       const decodedXml = this.decodeBuffer(rawBuffer, encoding);
 
       // Parse RSS feed XML to JSON
@@ -455,14 +386,15 @@ export class RSSFeedService {
         );
       }
 
-      boundValue(feed.items);
+      cleanItems(feed.items as Record<string, unknown>[]);
 
       // Extract feed-level metadata (preserve original RSS language code, detection happens in load-rss-feed)
-      const language_code = (feed.language as string | undefined)?.trim();
+      const language_code = feedText(feed.language);
 
       const publication_image_uri = feed.image?.url;
-      const update_frequency = feed.ttl ? 'minutely' : 'hourly'; // TTL is in minutes
-      const update_period = feed.ttl ? parseInt(feed.ttl as string, 10) : 1;
+      const ttl = feedText(feed.ttl);
+      const update_frequency = ttl ? 'minutely' : 'hourly'; // TTL is in minutes
+      const update_period = ttl ? parseInt(ttl, 10) : 1;
 
       // Get the most recent publication date from items.
       // The NaN guard is load-bearing: an unparseable `pubDate` yields an
@@ -610,54 +542,15 @@ export class RSSFeedService {
   }
 
   /**
-   * Detect character encoding from HTTP Content-Type header or XML declaration.
-   * Priority: Content-Type charset > XML encoding attribute > UTF-8 default.
-   */
-  private detectEncoding(
-    contentTypeHeader: string | undefined,
-    rawBytes: Buffer,
-  ): string {
-    if (contentTypeHeader) {
-      const charsetMatch = contentTypeHeader.match(
-        /charset\s*=\s*["']?([^\s;"']+)/i,
-      );
-      if (charsetMatch) {
-        return charsetMatch[1].toLowerCase();
-      }
-    }
-
-    // XML declaration is always ASCII-safe, so read first 200 bytes as ASCII
-    const xmlHead = rawBytes.subarray(0, 200).toString('ascii');
-    const encodingMatch = xmlHead.match(
-      /<\?xml[^>]+encoding\s*=\s*["']([^"']+)["']/i,
-    );
-    if (encodingMatch) {
-      return encodingMatch[1].toLowerCase();
-    }
-
-    return 'utf-8';
-  }
-
-  /**
    * Decode a raw buffer using the detected encoding.
    * Falls back to UTF-8 if the encoding is not supported by TextDecoder.
    */
-  private decodeBuffer(buffer: Buffer, detectedEncoding: string): string {
-    const encodingAliases: Record<string, string> = {
-      'latin-1': 'iso-8859-1',
-      latin1: 'iso-8859-1',
-      cp1252: 'windows-1252',
-      ascii: 'utf-8',
-      'us-ascii': 'utf-8',
-    };
-
-    const encoding = encodingAliases[detectedEncoding] || detectedEncoding;
-
+  private decodeBuffer(buffer: Buffer, encoding: string): string {
     try {
       return new TextDecoder(encoding).decode(buffer);
     } catch {
       this.logger.warn(
-        `Unsupported encoding "${detectedEncoding}", falling back to UTF-8`,
+        `Unsupported encoding "${encoding}", falling back to UTF-8`,
       );
       return new TextDecoder('utf-8').decode(buffer);
     }

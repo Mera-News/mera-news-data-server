@@ -1,4 +1,4 @@
-import { stripFeedHtml } from '../../../../apps/mera-server-async/src/modules/shared-utilities/rss-feed/rss-feed.service';
+import { stripFeedHtml } from '../../../../libs/mera-shared/src/feed-meta/feed-xml';
 
 // The two patterns of rss-parser 3.13 that stripFeedHtml replaces.
 const library = (s: string) =>

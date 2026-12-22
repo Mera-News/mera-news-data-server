@@ -36,12 +36,16 @@ describe('feed load: hostile feed text', () => {
   afterAll(() => h?.close());
   beforeEach(() => h.resetDb());
 
-  const serve = (path: string, body: string) => {
+  const serve = (
+    path: string,
+    body: string | Uint8Array,
+    contentType = 'application/xml',
+  ) => {
     server.use(
-      http.get(`${HOST}/${path}`, () =>
-        HttpResponse.text(body, {
-          headers: { 'content-type': 'application/xml' },
-        }),
+      http.get(
+        `${HOST}/${path}`,
+        () =>
+          new HttpResponse(body, { headers: { 'content-type': contentType } }),
       ),
     );
     return `${HOST}/${path}`;
@@ -52,10 +56,10 @@ describe('feed load: hostile feed text', () => {
       strict: false,
     });
 
-  const load = async (body: string) => {
+  const load = async (body: string | Uint8Array, contentType?: string) => {
     const source = await sources().create({
       publication_name: 'Hostile Feed',
-      feed_url: serve('feed.xml', body),
+      feed_url: serve('feed.xml', body, contentType),
       type: 'rss-feed',
       country_code: 'GBR',
       category: 'general',
@@ -115,6 +119,32 @@ describe('feed load: hostile feed text', () => {
     expect(bySlug.long.description.length).toBeGreaterThan(20_000);
     expect(bySlug.comments.description).toBe('Real text.');
     expect(bySlug.flood.description).toBe('Story flood');
+  });
+
+  it('keeps a feed whose items and language hold elements, not text', async () => {
+    const odd = `
+<item><title type="html"/><link>${HOST}/no-title</link></item>
+<item><title>Odd link</title><link><a>q</a></link></item>
+<item><title>Odd date</title><link>${HOST}/odd-date</link><pubDate><b>q</b></pubDate></item>`;
+    const { bySlug } = await load(
+      rss(odd + rssItem('plain', 'The plain story.')).replace(
+        '<language>en</language>',
+        '<language><a/></language>',
+      ),
+    );
+
+    expect(bySlug.plain.title).toBe('Story plain');
+    expect(Object.keys(bySlug).sort()).toEqual(['odd-date', 'plain']);
+  });
+
+  it('reads UTF-16 by its byte order mark, whatever the header says', async () => {
+    const xml = rss(rssItem('utf16', 'A story in UTF-16.'));
+    const { bySlug } = await load(
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')]),
+      'application/xml; charset=utf-8',
+    );
+
+    expect(bySlug.utf16.title).toBe('Story utf16');
   });
 
   it('reports each malformed feed and still reads the next good one', async () => {
