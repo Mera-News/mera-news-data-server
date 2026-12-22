@@ -165,6 +165,55 @@ describe('routed translation', () => {
     ]);
   });
 
+  it.each([
+    [
+      'numbers from 0',
+      3,
+      (sent: Sent[]) => sent.map((a, i) => ({ ...english(a), id: String(i) })),
+    ],
+    [
+      'repeats an id',
+      2,
+      (sent: Sent[]) => sent.map((a) => ({ ...english(a), id: '1' })),
+    ],
+  ])(
+    'refuses the whole reply when it %s and retries each article alone',
+    async (_, n, bad) => {
+      const bodies = chat((sent) =>
+        sent.length > 1 ? bad(sent) : sent.map(english),
+      );
+
+      const out = await provider().translateBatch(articles(n));
+
+      expect(out.map((o) => o.title_en)).toEqual(
+        Array.from({ length: n }, (_, i) => `Headline ${i}`),
+      );
+      expect(bodies).toHaveLength(n + 1);
+    },
+  );
+
+  it('logs a call that failed as not ok', async () => {
+    server.use(
+      http.post(CHAT_URL, () => HttpResponse.json({}, { status: 400 })),
+      http.post(GEMINI_URL, async ({ request }) => {
+        const body = (await request.json()) as any;
+        const sent = sentArticles(body.contents[0].parts[0].text);
+        const text = JSON.stringify(sent.map(english));
+        return HttpResponse.json({
+          candidates: [{ content: { parts: [{ text }] } }],
+        });
+      }),
+    );
+
+    await provider().translateBatch(articles(2));
+
+    const calls = lines.filter((l) =>
+      l.includes('"translation_openrouter_call"'),
+    );
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0])).toMatchObject({ items: 2, ok: false });
+  });
+
   it('logs how long each call took, with no article text', async () => {
     chat((sent) => sent.map(english));
 

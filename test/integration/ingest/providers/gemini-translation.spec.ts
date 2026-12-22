@@ -110,28 +110,43 @@ describe('Gemini translation adapter (developer transport)', () => {
     expect(out.map((o) => o.title_en)).toEqual(['One', 'Two']);
   });
 
-  it('takes a repeated id once and retries the article left without a reply alone', async () => {
+  /** `first` answers the batch; each article retried alone is answered right. */
+  function badBatch(first: unknown[]) {
     const prompts: string[] = [];
     server.use(
       http.post(URL_, async ({ request }) => {
         const body = (await request.json()) as any;
-        prompts.push(body.contents[0].parts[0].text);
+        const prompt: string = body.contents[0].parts[0].text;
+        prompts.push(prompt);
         return reply(
           JSON.stringify(
             prompts.length === 1
-              ? [row('1', 'One'), row('1', 'Again'), row('3', 'Three')]
-              : [row('1', 'Two')],
+              ? first
+              : [row('1', prompt.includes('Uno') ? 'One' : 'Two')],
           ),
         );
       }),
     );
+    return prompts;
+  }
 
-    const out = await service().translateBatch(pair);
+  it.each([
+    ['repeats an id', [row('1', 'Wrong'), row('1', 'Again'), row('3', 'No')]],
+    ['numbers from 0', [row('0', 'Wrong'), row('1', 'Wrong')]],
+    ['writes an id as "01"', [row('01', 'Wrong'), row('2', 'Wrong')]],
+    ['writes an id as "1.0"', [row('1.0', 'Wrong'), row('2', 'Wrong')]],
+  ])(
+    'refuses the whole reply when it %s and retries each article alone',
+    async (_, first) => {
+      const prompts = badBatch(first);
 
-    expect(out.map((o) => o.title_en)).toEqual(['One', 'Two']);
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain(
-      JSON.stringify([{ id: '1', title: 'Dos', description: 'Mundo' }]),
-    );
-  });
+      const out = await service().translateBatch(pair);
+
+      expect(out.map((o) => o.title_en)).toEqual(['One', 'Two']);
+      expect(prompts).toHaveLength(3);
+      expect(prompts[2]).toContain(
+        JSON.stringify([{ id: '1', title: 'Dos', description: 'Mundo' }]),
+      );
+    },
+  );
 });

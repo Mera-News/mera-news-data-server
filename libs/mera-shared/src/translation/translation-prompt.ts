@@ -45,9 +45,28 @@ function itemAt(
 }
 
 /**
+ * Each object row with the article it names, or nothing at all: a wrong id
+ * means the numbering slipped, so no row can be trusted.
+ */
+function pairRows(
+  rows: unknown[],
+  items: TranslateInput[],
+): Map<TranslateInput, Record<string, unknown>> {
+  const pairs = new Map<TranslateInput, Record<string, unknown>>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    const item = itemAt(r.id, items);
+    if (!item || pairs.has(item)) return new Map();
+    pairs.set(item, r);
+  }
+  return pairs;
+}
+
+/**
  * Gemini's strict parse: the text must JSON.parse to a bare array; keep only
- * sent ids, each exactly once; extra, duplicate and ill-typed rows are
- * ignored. Gemini honours `responseSchema`, so it gets no leniency.
+ * well-typed rows. An unsent or repeated id refuses the whole reply. Gemini
+ * honours `responseSchema`, so it gets no leniency.
  */
 export function parseAlignedTranslations(
   text: string,
@@ -61,14 +80,7 @@ export function parseAlignedTranslations(
     return byId;
   }
   if (!Array.isArray(arr)) return byId;
-  for (const row of arr) {
-    const r = row as {
-      id?: unknown;
-      title_en?: unknown;
-      description_en?: unknown;
-    };
-    const id = itemAt(r?.id, items)?.id;
-    if (id === undefined || byId.has(id)) continue;
+  for (const [{ id }, r] of pairRows(arr, items)) {
     if (typeof r.title_en !== 'string' || typeof r.description_en !== 'string')
       continue;
     byId.set(id, { title_en: r.title_en, description_en: r.description_en });
@@ -114,7 +126,7 @@ export function lenientTranslationText(text: string): string {
 
 /**
  * The OpenRouter parse: {@link lenientTranslationText}, then the same
- * every-id-exactly-once alignment as the strict parse, plus two rules no
+ * id alignment as the strict parse, plus two rules no
  * Gemini output needs:
  *  - `title` / `description` are accepted when `title_en` / `description_en`
  *    are ABSENT from the row (some models mirror the input keys). A present
@@ -135,11 +147,7 @@ export function parseLenientTranslations(
     return byId;
   }
   if (!Array.isArray(arr)) return byId;
-  for (const row of arr) {
-    if (!row || typeof row !== 'object') continue;
-    const r = row as Record<string, unknown>;
-    const source = itemAt(r.id, items);
-    if (!source || byId.has(source.id)) continue;
+  for (const [source, r] of pairRows(arr, items)) {
     const title = 'title_en' in r ? r.title_en : r.title;
     const description =
       'description_en' in r ? r.description_en : r.description;
