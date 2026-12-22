@@ -82,11 +82,13 @@ describe('feed items, as the full server reads them', () => {
     assert.deepEqual(items.map((i) => [i.title, i.link, i.description]), [['Atom headline about the bridge', 'https://atom.example.test/bridge', 'Atom headline about the bridge']]);
   });
 
-  it('decodes by the header charset, else the XML prolog, else UTF-8', () => {
+  it('decodes by a byte order mark, else the header charset, else the XML prolog, else UTF-8', () => {
     const latin = Uint8Array.from([...'<?xml version="1.0" encoding="ISO-8859-1"?><t>'].map((c) => c.charCodeAt(0)).concat([0xe9], [...'</t>'].map((c) => c.charCodeAt(0))));
     assert.match(decodeFeed(latin, null), /<t>é<\/t>/);
     assert.match(decodeFeed(latin, 'text/xml; charset=latin1'), /<t>é<\/t>/);
     assert.match(decodeFeed(encode('<t>é</t>'), 'text/xml'), /<t>é<\/t>/);
+    assert.match(decodeFeed(encode('\uFEFF<t>é</t>'), 'text/xml; charset=latin1'), /^<t>é<\/t>/);
+    assert.match(decodeFeed(Buffer.from('\uFEFF<t>é</t>', 'utf16le').swap16(), 'text/xml; charset=utf-8'), /^<t>é<\/t>/);
   });
 
   it('refuses a page that is not a feed, and a feed with no items', async () => {
