@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Parser from 'rss-parser';
+import { decode } from 'he';
 import * as countries from 'i18n-iso-countries';
 import { PublicationSource } from '@mera/models/models/publication-source.model';
 import { ProxyEgressUnavailableError } from '@mera/shared';
@@ -37,6 +38,70 @@ function keepTitleMarkupAsText(xml: string): string {
         ? `${open}<![CDATA[${body}]]></title>`
         : match,
   );
+}
+
+/** Longest feed string kept, in characters; dates get their own, shorter one. */
+const MAX_TEXT = 32_000;
+const MAX_DATE_TEXT = 200;
+const MAX_COMMENT_OPENERS = 50;
+const DATE_KEYS = new Set(['pubDate', 'isoDate', 'date']);
+
+/**
+ * rss-parser's tag stripping with the same result, in one pass over the text.
+ * Its own patterns rescan to the end from every "<" that never closes.
+ */
+export function stripFeedHtml(html: string): string {
+  return html
+    .replace(
+      // Also consumes a run that cannot match, so it is never scanned twice.
+      /([^\n])<\/?(?:h|br|p|ul|ol|li|blockquote|section|table|tr|div)(?:[^>\r\u2028\u2029]+|>(?=\n))*(?:>([^\n]))?/g,
+      (match: string, before: string, after?: string) =>
+        after === undefined ? match : `${before}\n${after}`,
+    )
+    .replace(/<[^>\r\u2028\u2029]*(>)?/g, (match: string, closed?: string) =>
+      closed ? '' : match,
+    );
+}
+
+// The parser calls its helpers through this module object, so swapping one
+// function here covers every field it derives.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const parserUtils = require('rss-parser/lib/utils') as {
+  stripHtml: typeof stripFeedHtml;
+};
+parserUtils.stripHtml = stripFeedHtml;
+
+/**
+ * Cuts one feed string to a safe size. Text sanitising slows with every comment
+ * or CDATA opener times its length, and it decodes entities until none are
+ * left, so a string with a flood of openers is dropped.
+ */
+function boundText(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  let plain = cut;
+  for (let pass = 0; plain.includes('&'); pass++) {
+    const next = decode(plain);
+    if (next === plain) break;
+    if (pass === 5) return '';
+    plain = next;
+  }
+  const openers = plain.split(/<!(?=--|\[CDATA\[)/).length - 1;
+  return openers > MAX_COMMENT_OPENERS ? '' : cut;
+}
+
+/** Bounds every string of a parsed item, in place. */
+function boundValue(value: unknown, max: number = MAX_TEXT): unknown {
+  if (typeof value === 'string') return boundText(value, max);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      record[key] = boundValue(
+        record[key],
+        DATE_KEYS.has(key) ? MAX_DATE_TEXT : max,
+      );
+    }
+  }
+  return value;
 }
 
 export interface RssFeedItem {
@@ -84,10 +149,15 @@ export interface MediaCandidate {
 @Injectable()
 export class RSSFeedService {
   private readonly logger = new Logger(RSSFeedService.name);
-  private readonly rssParser: Parser;
 
-  constructor(private axiosService: AxiosService) {
-    this.rssParser = new Parser({
+  constructor(private axiosService: AxiosService) {}
+
+  /**
+   * One parser per feed: after malformed XML the underlying parser keeps its
+   * error state, and the next malformed feed runs without stopping.
+   */
+  private createParser(): Parser {
+    return new Parser({
       customFields: {
         // `keepArray: true` on both: a feed item can carry more than one
         // `<media:content>` (one per resolution) or `<media:thumbnail>`.
@@ -366,7 +436,7 @@ export class RSSFeedService {
       // Parse RSS feed XML to JSON
       let feed;
       try {
-        feed = await this.rssParser.parseString(
+        feed = await this.createParser().parseString(
           keepTitleMarkupAsText(decodedXml),
         );
       } catch (parseError) {
@@ -384,6 +454,8 @@ export class RSSFeedService {
           'RSS feed does not contain any items',
         );
       }
+
+      boundValue(feed.items);
 
       // Extract feed-level metadata (preserve original RSS language code, detection happens in load-rss-feed)
       const language_code = (feed.language as string | undefined)?.trim();
