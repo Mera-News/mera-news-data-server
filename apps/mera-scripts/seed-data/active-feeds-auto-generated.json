@@ -88367,24 +88367,6 @@
   ],
   "NGA": [
     {
-      "publication_name": "Sunday Okekwu Independent Research Centre",
-      "publication_website_uri": "https://sundayokekwuinsurance.wordpress.com/",
-      "publication_rss_feed_uris": [
-        {
-          "uri": "https://sundayokekwuinsurance.wordpress.com/feed/",
-          "is_valid": true,
-          "validation_status": "valid",
-          "category": "Insurance & Finance",
-          "language_code": "en",
-          "language_name": "English"
-        }
-      ],
-      "publication_type": "digital_native",
-      "categories": [
-        "business"
-      ]
-    },
-    {
       "publication_name": "Information Nigeria",
       "publication_website_uri": "http://www.informationnigeria.org/",
       "publication_rss_feed_uris": [
@@ -99251,23 +99233,6 @@
         }
       ],
       "publication_type": "newspaper",
-      "categories": [
-        "general_news"
-      ]
-    },
-    {
-      "publication_name": "Noti Uno 630 AM",
-      "publication_website_uri": "http://notiuno.com/",
-      "publication_rss_feed_uris": [
-        {
-          "uri": "http://estrella51.blogspot.com/feeds/posts/default?alt=rss",
-          "is_valid": true,
-          "validation_status": "valid",
-          "language_code": "es",
-          "language_name": "Spanish"
-        }
-      ],
-      "publication_type": "radio",
       "categories": [
         "general_news"
       ]
@@ -130360,24 +130325,6 @@
           "category": "News",
           "language_code": "en",
           "language_name": "English"
-        }
-      ],
-      "publication_type": "digital_native",
-      "categories": [
-        "general_news"
-      ]
-    },
-    {
-      "publication_name": "Michuzi Blog",
-      "publication_website_uri": "https://issamichuzi.blogspot.com/",
-      "publication_rss_feed_uris": [
-        {
-          "uri": "https://issamichuzi.blogspot.com/feeds/posts/default",
-          "is_valid": true,
-          "validation_status": "valid",
-          "category": "News",
-          "language_code": "sw",
-          "language_name": "Swahili"
         }
       ],
       "publication_type": "digital_native",
