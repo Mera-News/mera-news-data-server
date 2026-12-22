@@ -628,7 +628,7 @@ Set `VECTOR_MIN_SCORE` in `.env` between the two, then restart both services.
 | Job | When | What it does |
 |---|---|---|
 | `news-sync-fanout` | every hour at :00 | Fetches every feed that is due, then translates and embeds what arrives. |
-| `link-all-topics-to-clusters` | every hour at :20 | Builds the headline editions, and links topics to stories if there are any. |
+| `link-all-topics-to-clusters` | every hour at :20 | Builds the headline editions, and links topics to the articles that match them. |
 | `data-retention-sweep` | every hour at :00, with `{"skipOrphans": true}` | Deletes data older than the keep times in step 16. The hourly run skips the slower clean-up of leftover links. |
 | `data-retention-sweep` | every day at 03:15, in the worker machine's time zone | The full sweep. |
 
