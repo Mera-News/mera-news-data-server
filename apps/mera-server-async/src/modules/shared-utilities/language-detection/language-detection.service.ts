@@ -341,9 +341,14 @@ export class LanguageDetectionService implements OnModuleInit {
    * base code. Too weak to label an article with; `null` when there is none.
    */
   bestGuess(text: string): string | null {
-    const guess = this.anyLengthIdentifier?.findLanguage(text);
-    const language = guess?.language as string | undefined;
-    return language && language !== 'und' ? baseLanguage(language) : null;
+    try {
+      const guess = this.anyLengthIdentifier?.findLanguage(text);
+      const language = guess?.language as string | undefined;
+      return language && language !== 'und' ? baseLanguage(language) : null;
+    } catch (error) {
+      this.logger.error('CLD3 language detection failed:', error);
+      return null;
+    }
   }
 
   /** Raw CLD3 detection with the original reliability/`und` guards. */

@@ -10,6 +10,7 @@ import {
   type TranslationProvider,
 } from '@mera/shared';
 import { NewsArticle } from '@mera/models/models/news-article.model';
+import { LanguageDetectionService } from '../../../../apps/mera-server-async/src/modules/shared-utilities/language-detection/language-detection.service';
 import { TranslateArticleService } from '../../../../apps/mera-server-async/src/modules/sync-news/processor-translate-article/translate-article.service';
 import {
   bootAsyncApp,
@@ -198,6 +199,38 @@ describe('translate stage', () => {
       expect((await entry(id))?.embedding_text_source).toBe(
         'english_translation',
       );
+    });
+
+    it('sends an item on when the best guess throws, with the rest of its batch', async () => {
+      const service = h.app.get(LanguageDetectionService, { strict: false });
+      const { anyLengthIdentifier } = service as unknown as {
+        anyLengthIdentifier: { findLanguage: (text: string) => unknown };
+      };
+      jest
+        .spyOn(anyLengthIdentifier, 'findLanguage')
+        .mockImplementationOnce(() => {
+          throw new Error('detector fault');
+        });
+      const short = await seed(
+        { title: 'Ferry timetable approved', description: '' },
+        'en',
+      );
+      // Its own text: a translation stored here would be reused by later tests.
+      const german = await seed(
+        { ...GERMAN, title: `Q ${GERMAN.title}` },
+        'de',
+      );
+      await translate(short, german);
+
+      expect(provider.sent).toHaveLength(2);
+      for (const id of [short, german]) {
+        expect((await entry(id))?.embedding_text_source).toBe(
+          'english_translation',
+        );
+      }
+      const logged = lines.filter((l) => l.includes('detector fault'));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).not.toContain('Ferry');
     });
 
     it('still sends a short Hindi title and a long German text', async () => {
