@@ -1630,7 +1630,9 @@ export class LoadRSSFeedService {
     const description = sanitizeText(rawDescription);
     const articleUrl = item.link?.trim();
 
-    const pubDateMoment = item.pubDate ? moment(item.pubDate) : moment();
+    const declared = item.pubDate ? moment(item.pubDate) : moment();
+    // An unreadable date counts as a missing one.
+    const pubDateMoment = declared.isValid() ? declared : moment();
     const oneWeekAgo = moment().subtract(7, 'days');
 
     if (pubDateMoment.isBefore(oneWeekAgo)) {
