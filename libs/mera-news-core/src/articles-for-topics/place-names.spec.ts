@@ -1,5 +1,6 @@
 import type { StoryPlace } from '@mera/shared/story-names/story-names.port';
 import {
+  followPlace,
   isPlaceOnlyFollow,
   placeNameMatcher,
   placeNameRegexSource,
@@ -104,5 +105,30 @@ describe('isPlaceOnlyFollow', () => {
         names: [],
       }),
     ).toBe(false);
+  });
+});
+
+describe('followPlace', () => {
+  const place = (name: string, names: string[]) => ({
+    level: 'city' as const,
+    name,
+    code: '',
+    names,
+  });
+
+  it.each([
+    // The reader wrote the fuller name: the fragment goes.
+    [
+      'Zuid Amsterdam news',
+      'Amsterdam',
+      ['Zuid', 'South Amsterdam'],
+      ['South Amsterdam'],
+    ],
+    // A filler word is not part of what is left out.
+    ['New York City news', 'New York City', ['New York'], ['New York']],
+    // Not only a place: its words are not all place words.
+    ['Dutch femicide cases', 'Netherlands', ['Dutch'], ['Dutch']],
+  ])('%s', (text, name, names, kept) => {
+    expect(followPlace(text, place(name, names))?.names).toEqual(kept);
   });
 });

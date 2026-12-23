@@ -114,6 +114,7 @@ import {
   placeStandings,
 } from './story-gates';
 import {
+  followPlace,
   isPlaceOnlyFollow,
   isShortCaps,
   isStopWordCaps,
@@ -1732,7 +1733,9 @@ export class ArticlesForTopicsService {
                   c.strict,
                   names?.names ?? [],
                   c.places,
-                  gates ? gates.place : undefined,
+                  gates
+                    ? followPlace(c.input.topicText, gates.place)
+                    : undefined,
                 )
               : [];
           }
@@ -2305,7 +2308,7 @@ export class ArticlesForTopicsService {
       if (resolved.generated) {
         await this.persistStoryGates(topicText, resolved.place);
       }
-      place = resolved.place;
+      place = followPlace(topicText, resolved.place);
     }
 
     // Links hold the vector matches; articles naming the place join them.

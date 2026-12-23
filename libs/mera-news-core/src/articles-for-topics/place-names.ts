@@ -187,6 +187,32 @@ function withinOneEdit(a: string, b: string): boolean {
   return edits + (a.length - i) + (b.length - j) <= 1;
 }
 
+/** The words of a followed text or a spelling, accents folded. */
+const plainWords = (text: string) =>
+  foldText(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 0);
+
+/**
+ * The place as a followed story matches it: a follow that is only its place
+ * drops every spelling that is only a part of what the reader wrote ("Zuid"
+ * of "Amsterdam Zuid"), which also matches other places. The stored place
+ * keeps them.
+ */
+export function followPlace(
+  topicText: string,
+  place: StoryPlace | null,
+): StoryPlace | null {
+  if (!place || !isPlaceOnlyFollow(topicText, place)) return place;
+  const follow = new Set(plainWords(topicText).filter((w) => !FILLER.has(w)));
+  const isPart = (words: Set<string>) =>
+    words.size < follow.size && [...words].every((w) => follow.has(w));
+  return {
+    ...place,
+    names: place.names.filter((n) => !isPart(new Set(plainWords(n)))),
+  };
+}
+
 /**
  * True when a followed text is only its place ("Niew west Amsterdam" for a
  * place spelled Amsterdam, Nieuw-West): every word left after the filler
@@ -198,15 +224,8 @@ export function isPlaceOnlyFollow(
   place: StoryPlace | null,
 ): boolean {
   if (!place || place.level === 'anywhere') return false;
-  const placeWords = new Set(
-    [place.name, ...place.names].flatMap((n) =>
-      foldText(n).split(/[^\p{L}\p{N}]+/u),
-    ),
-  );
-  placeWords.delete('');
-  const words = foldText(topicText)
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length > 0 && !FILLER.has(w));
+  const placeWords = new Set([place.name, ...place.names].flatMap(plainWords));
+  const words = plainWords(topicText).filter((w) => !FILLER.has(w));
   return (
     words.length > 0 &&
     words.every((w) =>

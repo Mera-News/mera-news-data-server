@@ -347,6 +347,66 @@ describe('followed-story place and subject gates', () => {
     expect(await resolve(text)).toEqual([ids['Tesla cuts jobs']]);
   });
 
+  it.each([
+    ['warm', 'Amsterdam Zuid'],
+    ['cold', 'Amsterdam Zuid news'],
+  ])(
+    'a district follow never matches on a part of its own name (%s)',
+    async (path, text) => {
+      gen.place = {
+        status: 'ok',
+        place: {
+          ...AMSTERDAM,
+          names: ['Amsterdam-Zuid', 'Zuid', 'South Amsterdam'],
+        },
+      };
+      gen.verdicts = {
+        'Roads closed in Hengelo-Zuid': [true, false],
+        'Carnival duo on Afslag Zuid': [false, false],
+        'Vechtstraat shops reopen': [true, true],
+        'Oud-Zuid residents protest': [true, true],
+      };
+      const linked = [
+        'Roads closed in Hengelo-Zuid',
+        'Vechtstraat shops reopen',
+        'Oud-Zuid residents protest',
+      ];
+      // Found, if at all, by a spelling alone: no vector match, no link.
+      const named = [
+        'Carnival duo on Afslag Zuid',
+        'South Amsterdam tram line opens',
+      ];
+      const ids: Record<string, string> = {};
+      if (path === 'warm') {
+        Object.assign(
+          ids,
+          await warmTopic(
+            text,
+            linked.map((title) => ({ title })),
+          ),
+        );
+      } else {
+        const match = FakeEmbeddingProvider.vectorFor(topicEmbedText(text));
+        for (const title of linked)
+          ids[title] = await article({ title }, match);
+      }
+      for (const title of named) ids[title] = await article({ title });
+
+      expect((await resolve(text)).sort()).toEqual(
+        [
+          ids['Vechtstraat shops reopen'],
+          ids['Oud-Zuid residents protest'],
+          ids['South Amsterdam tram line opens'],
+        ].sort(),
+      );
+      // The stored place keeps every spelling: only matching leaves some out.
+      const row = await api.connection
+        .collection('user-topic')
+        .findOne({ news_topic_text: text });
+      expect(row?.story_place?.names).toContain('Zuid');
+    },
+  );
+
   it('a failed check admits on subject, never into a place the article does not name', async () => {
     const text = 'Amsterdam housing protest';
     gen.check = 'fail';
