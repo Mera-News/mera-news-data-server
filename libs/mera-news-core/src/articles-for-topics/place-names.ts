@@ -193,23 +193,38 @@ const plainWords = (text: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length > 0);
 
+/** A place with the spellings matching leaves out: still words of the place. */
+type FollowPlace = StoryPlace & { partNames?: string[] };
+
 /**
- * The place as a followed story matches it: a follow that is only its place
- * drops every spelling that is only a part of what the reader wrote ("Zuid"
- * of "Amsterdam Zuid"), which also matches other places. The stored place
- * keeps them.
+ * The place as a followed story matches it. A follow that is only its place
+ * drops a part spelling when what it leaves out is the stored place's own
+ * name: "Zuid" of "Amsterdam Zuid" matches any city's south. "Delhi" of "New
+ * Delhi" stays. The stored place keeps every spelling.
+ *
+ * shortcut: a row named after the district itself keeps its fragment, as does
+ * a follow in another script than the stored name; telling those from
+ * "Frankfurt" of "Frankfurt am Main" needs a gazetteer lookup.
  */
 export function followPlace(
   topicText: string,
   place: StoryPlace | null,
-): StoryPlace | null {
+): FollowPlace | null {
   if (!place || !isPlaceOnlyFollow(topicText, place)) return place;
-  const follow = new Set(plainWords(topicText).filter((w) => !FILLER.has(w)));
-  const isPart = (words: Set<string>) =>
-    words.size < follow.size && [...words].every((w) => follow.has(w));
+  const meaningful = (text: string) =>
+    plainWords(text).filter((w) => !FILLER.has(w));
+  const follow = new Set(meaningful(topicText));
+  const city = new Set(meaningful(place.name));
+  const isPart = (spelling: string) => {
+    const words = new Set(plainWords(spelling));
+    if (![...words].every((w) => follow.has(w))) return false;
+    const rest = [...follow].filter((w) => !words.has(w));
+    return rest.length === city.size && rest.every((w) => city.has(w));
+  };
   return {
     ...place,
-    names: place.names.filter((n) => !isPart(new Set(plainWords(n)))),
+    names: place.names.filter((n) => !isPart(n)),
+    partNames: place.names.filter(isPart),
   };
 }
 
@@ -221,10 +236,14 @@ export function followPlace(
  */
 export function isPlaceOnlyFollow(
   topicText: string,
-  place: StoryPlace | null,
+  place: FollowPlace | null,
 ): boolean {
   if (!place || place.level === 'anywhere') return false;
-  const placeWords = new Set([place.name, ...place.names].flatMap(plainWords));
+  const placeWords = new Set(
+    [place.name, ...place.names, ...(place.partNames ?? [])].flatMap(
+      plainWords,
+    ),
+  );
   const words = plainWords(topicText).filter((w) => !FILLER.has(w));
   return (
     words.length > 0 &&
