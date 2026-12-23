@@ -49,7 +49,10 @@ import type {
   RelatedSortMode,
   UserGeoLanguageContext,
 } from '@mera/shared';
-import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
+import {
+  SERVABLE_URL_SECURITY_FILTER,
+  UrlSecurityState,
+} from '@mera/shared/url/url-security';
 import { TEXT_INDEX_NAME } from '@mera/models/search-index/retrieval-index';
 import {
   buildHaystack,
@@ -61,7 +64,7 @@ import {
 import {
   TOPIC_MATCH_BUDGET,
   createdAtPrefilter,
-  windowedVectorStages,
+  windowedVectorSearch,
 } from '@mera/shared/retrieval/windowed-vector-search';
 import {
   PLACE_TERMS_PROMPT_VERSION,
@@ -303,6 +306,8 @@ const PLACE_GENERATION_CONCURRENCY = 4;
 const PLACE_GENERATION_QUEUE_LIMIT = 500;
 /** An unfiltered answer served while the anchor is generated; short so the next request filters. */
 const PLACE_PENDING_CACHE_TTL_MS = 60 * 1000;
+/** How long a pending topic's vector matches are kept, so the filtered answer needs no second search. */
+const PENDING_MATCHES_TTL_MS = 5 * 60 * 1000;
 
 /**
  * Background generations by topic text: a text waits or runs once, a few run
@@ -2577,6 +2582,71 @@ export class ArticlesForTopicsService {
   }
 
   /**
+   * A cold topic's vector matches in the window, newest first. While its place
+   * is still being generated the ids and scores are kept for a few minutes: the
+   * next request filters by the place and reads only those articles.
+   */
+  private async vectorMatches(
+    key: string,
+    queryVector: number[],
+    since: Date,
+    places: Promise<PlaceAnchor> | null,
+  ): Promise<(Record<string, unknown> & MatchedRow)[]> {
+    type Row = Record<string, unknown> & MatchedRow;
+    const read = (stages: Record<string, any>[]) =>
+      this.newsArticleModel
+        .aggregate<Row>([
+          ...stages,
+          // Before the sort, so the sort never holds the vectors.
+          { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: TOPIC_MATCH_BUDGET },
+        ] as any[])
+        .exec();
+
+    const matchesKey = `${key}:matches`;
+    const kept = places
+      ? await this.cacheManager.get<[string, number][]>(matchesKey)
+      : undefined;
+    if (kept) {
+      const scores = new Map(kept);
+      const rows = await read([
+        {
+          $match: {
+            _id: { $in: kept.map(([id]) => new Types.ObjectId(id)) },
+            createdAt: { $gte: since },
+            ...SERVABLE_URL_SECURITY_FILTER,
+          },
+        },
+      ]);
+      return rows.map((r) => ({ ...r, score: scores.get(idOf(r)) }));
+    }
+
+    const found = await windowedVectorSearch(
+      {
+        queryVector,
+        since,
+        minScore: this.floors.search,
+        prefilter: this.createdAtPrefilter,
+      },
+      read,
+    );
+    // Here and not in the stages: the index does not declare the field as a
+    // filter, and the search has to see every row it returned.
+    const rows = found.filter(
+      (r) => r.url_security_state !== UrlSecurityState.INSECURE,
+    );
+    if (places && (await places).pending) {
+      await this.cacheManager.set(
+        matchesKey,
+        rows.map((r) => [idOf(r), r.score]),
+        PENDING_MATCHES_TTL_MS,
+      );
+    }
+    return rows;
+  }
+
+  /**
    * Phase 3 for a single cold topic: Flow v2's vector-search fallback. The
    * query vector is resolved in phase 2; this runs the Atlas `$vectorSearch`,
    * builds the article entries, and caches them (30-min TTL).
@@ -2593,32 +2663,10 @@ export class ArticlesForTopicsService {
   ): Promise<CachedArticleEntry[]> {
     const cutoffDate = cutoffFor(strict);
 
-    // Every match in the window, newest first. See windowedVectorStages for
-    // the search budget with and without the window inside the search.
-    const pipeline: any[] = [
-      ...windowedVectorStages({
-        queryVector: queryEmbedding,
-        since: cutoffDate,
-        minScore: this.floors.search,
-        prefilter: this.createdAtPrefilter,
-      }),
-      // POST-ANN, not a $vectorSearch `filter`: `url_security_state` is not
-      // declared as a filter field on the Atlas index, so it cannot go inside
-      // the ANN stage. Insecure rows are ~1.3% of the corpus, so the candidate
-      // loss from filtering after the fact is negligible.
-      { $match: { ...SERVABLE_URL_SECURITY_FILTER } },
-      // Before the sort, so the sort never holds the vectors.
-      { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
-      { $sort: { createdAt: -1, _id: -1 } },
-      { $limit: TOPIC_MATCH_BUDGET },
-    ];
-
     // Articles naming the place join the vector matches, whatever their
     // score. Both reads run together; the place read never rejects.
     const [searchRows, placeArticles] = await Promise.all([
-      this.newsArticleModel
-        .aggregate<Record<string, unknown> & MatchedRow>(pipeline)
-        .exec(),
+      this.vectorMatches(key, queryEmbedding, cutoffDate, places),
       this.placeNamesFor(place, places).then((n) =>
         this.placeNameMatches(n, cutoffDate),
       ),

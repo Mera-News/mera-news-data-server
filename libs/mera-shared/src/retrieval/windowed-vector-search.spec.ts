@@ -1,6 +1,8 @@
 import {
+  FIRST_MATCH_BATCH,
   TOPIC_MATCH_BUDGET,
   createdAtPrefilter,
+  windowedVectorSearch,
   windowedVectorStages,
 } from './windowed-vector-search';
 
@@ -35,6 +37,51 @@ describe('windowedVectorStages', () => {
       numCandidates: 2 * TOPIC_MATCH_BUDGET,
       filter: { createdAt: { $gte: since } },
     });
+  });
+});
+
+describe('windowedVectorSearch', () => {
+  const base = { queryVector: [0.1], since: new Date(), minScore: 0.78 };
+  /** A collection holding `matches` rows above the floor, `missing` of them deleted. */
+  const search = async (matches: number, prefilter = true, missing = 0) => {
+    const limits: number[] = [];
+    const candidates: number[] = [];
+    const rows = await windowedVectorSearch(
+      { ...base, prefilter },
+      ([stage]) => {
+        const { limit, numCandidates } = stage.$vectorSearch;
+        limits.push(limit);
+        candidates.push(numCandidates);
+        const size = Math.min(matches, limit) - missing;
+        return Promise.resolve(Array.from({ length: size }, (_, i) => i));
+      },
+    );
+    return { rows: rows.length, limits, candidates };
+  };
+
+  it('reads one small batch when it already holds every match', async () => {
+    expect(await search(74)).toEqual({
+      rows: 74,
+      limits: [FIRST_MATCH_BATCH],
+      candidates: [2 * TOPIC_MATCH_BUDGET],
+    });
+  });
+
+  it('asks for the full budget, over the same candidates, when the batch is full of matches', async () => {
+    expect(await search(546)).toEqual({
+      rows: 546,
+      limits: [FIRST_MATCH_BATCH, TOPIC_MATCH_BUDGET],
+      candidates: [2 * TOPIC_MATCH_BUDGET, 2 * TOPIC_MATCH_BUDGET],
+    });
+    expect((await search(FIRST_MATCH_BATCH)).limits).toHaveLength(2);
+  });
+
+  it('still asks for the full budget when a few of a full batch were just deleted', async () => {
+    expect((await search(546, true, 3)).limits).toHaveLength(2);
+  });
+
+  it('goes straight to the full budget without the pre-filter', async () => {
+    expect((await search(74, false)).limits).toEqual([2 * TOPIC_MATCH_BUDGET]);
   });
 });
 

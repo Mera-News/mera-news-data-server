@@ -397,6 +397,51 @@ describe('topic matches, newest first, with place-name matches', () => {
     }
   });
 
+  it('filters a new topic by its place without searching again', async () => {
+    const text = 'Lyon street art';
+    const inLyon = await article(
+      'Lyon street art festival opens',
+      hoursAgo(1),
+      vectorWithScore(text, 0.9),
+    );
+    const elsewhere = await article(
+      'Street art festival opens in Porto',
+      hoursAgo(2),
+      vectorWithScore(text, 0.85),
+    );
+    let release!: () => void;
+    const generated = new Promise<void>((done) => (release = done));
+    const generate = jest
+      .spyOn(gen, 'generatePlaceTerms')
+      .mockImplementation(async () => {
+        await generated;
+        return { status: 'ok' as const, names: ['Lyon'] };
+      });
+    const now = jest.spyOn(Date, 'now');
+    try {
+      // No stored place yet: both, at once.
+      expect(await resolve(text)).toEqual([inLyon, elsewhere]);
+      expect(fake.calls).toHaveLength(1);
+
+      release();
+      const stored = () =>
+        api.connection.collection('user-topic').countDocuments({
+          news_topic_text: text,
+          place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+        });
+      for (let i = 0; i < 100 && !(await stored()); i++)
+        await new Promise((done) => setTimeout(done, 20));
+      const later = Date.now() + 61_000;
+      now.mockImplementation(() => later);
+
+      expect(await resolve(text)).toEqual([inLyon]);
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+      generate.mockRestore();
+    }
+  });
+
   it('keeps the window inside the vector search by default', async () => {
     const text = 'Utrecht cycling lanes';
     await article(
@@ -409,7 +454,7 @@ describe('topic matches, newest first, with place-name matches', () => {
 
     const call = fake.calls.at(-1)!;
     expect(call.filter).toEqual({ createdAt: { $gte: expect.any(Date) } });
-    expect(call.limit).toBe(1000);
+    expect(call.limit).toBe(200);
     expect(call.numCandidates).toBe(2000);
   });
 

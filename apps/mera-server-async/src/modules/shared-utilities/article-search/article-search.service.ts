@@ -4,7 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { topicFloors } from '@mera/shared/retrieval/topic-floors';
 import {
   createdAtPrefilter,
-  windowedVectorStages,
+  windowedVectorSearch,
 } from '@mera/shared/retrieval/windowed-vector-search';
 import { Model } from 'mongoose';
 import {
@@ -53,18 +53,19 @@ export class ArticleSearchService {
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
     try {
-      const pipeline: any[] = [
-        ...windowedVectorStages({
+      const results = await windowedVectorSearch(
+        {
           queryVector: topicEmbedding,
           since: twentyFourHoursAgo,
           minScore: this.minScore,
           prefilter: this.prefilter,
-        }),
-        // Only what callers use; $$ROOT would drag both 768-dim embeddings back.
-        { $project: { _id: 1, score: 1 } },
-      ];
-
-      const results = await this.newsArticleModel.aggregate(pipeline).exec();
+        },
+        (stages) =>
+          this.newsArticleModel
+            // Only what callers use; $$ROOT would drag both 768-dim embeddings back.
+            .aggregate([...stages, { $project: { _id: 1, score: 1 } }] as any[])
+            .exec(),
+      );
 
       return results.map((r: Record<string, unknown>) => ({
         articleId: (r._id as string).toString(),

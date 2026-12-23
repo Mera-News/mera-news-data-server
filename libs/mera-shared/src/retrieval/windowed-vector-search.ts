@@ -22,6 +22,20 @@ export function createdAtPrefilter(config: ConfigReader): boolean {
 export const TOPIC_MATCH_BUDGET = 1000;
 
 /**
+ * How many a search asks for first. The database reads the whole article for
+ * every row a vector search returns, so asking for the full budget reads 1,000
+ * articles to keep the few dozen above the floor.
+ */
+export const FIRST_MATCH_BATCH = 200;
+
+export interface WindowedSearch {
+  queryVector: number[];
+  since: Date;
+  minScore: number;
+  prefilter: boolean;
+}
+
+/**
  * The vector search for a topic's matches since `since`: the ANN stage, the
  * score, and a `$match` on the floor and the window.
  *
@@ -32,21 +46,19 @@ export const TOPIC_MATCH_BUDGET = 1000;
  * `numCandidates` again twice `limit`. That caps one search at 4,000
  * candidates, well under the 10,000 the service allows.
  */
-export function windowedVectorStages(opts: {
-  queryVector: number[];
-  since: Date;
-  minScore: number;
-  prefilter: boolean;
-}): Record<string, any>[] {
-  const limit = opts.prefilter ? TOPIC_MATCH_BUDGET : 2 * TOPIC_MATCH_BUDGET;
+export function windowedVectorStages(
+  opts: WindowedSearch,
+  firstBatch = false,
+): Record<string, any>[] {
+  const budget = opts.prefilter ? TOPIC_MATCH_BUDGET : 2 * TOPIC_MATCH_BUDGET;
   return [
     {
       $vectorSearch: {
         index: 'embedding_article_data_retrieval_index',
         path: 'embedding_article_data_retrieval',
         queryVector: opts.queryVector,
-        numCandidates: 2 * limit,
-        limit,
+        numCandidates: 2 * budget,
+        limit: firstBatch ? FIRST_MATCH_BATCH : budget,
         ...(opts.prefilter
           ? { filter: { createdAt: { $gte: opts.since } } }
           : {}),
@@ -60,4 +72,26 @@ export function windowedVectorStages(opts: {
       },
     },
   ];
+}
+
+/**
+ * Runs the search for a small batch, and for the full budget only when that
+ * batch came back full of matches. Rows arrive best score first from the same
+ * candidates, so a batch that ran past the floor already holds every match.
+ * `run` must return every row the stages yield: a filter of its own would make
+ * a full batch look like one that ran past the floor.
+ */
+export async function windowedVectorSearch<T>(
+  opts: WindowedSearch,
+  run: (stages: Record<string, any>[]) => Promise<T[]>,
+): Promise<T[]> {
+  // Without the pre-filter the window drops rows after the search, so a short
+  // batch proves nothing.
+  if (opts.prefilter) {
+    const first = await run(windowedVectorStages(opts, true));
+    // Under 90%, not one short: the index can still name articles deleted a
+    // moment ago, and those come back missing.
+    if (first.length < FIRST_MATCH_BATCH * 0.9) return first;
+  }
+  return run(windowedVectorStages(opts));
 }
