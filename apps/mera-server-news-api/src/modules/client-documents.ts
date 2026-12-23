@@ -765,6 +765,51 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
   }
 `,
 
+  GetWorldHeadlinesCounted: `
+  query GetWorldHeadlinesCounted($countryCode: String, $first: Int, $after: String, $windowHours: Int, $canonicalTopicIds: [ID!], $language: String) {
+    worldHeadlines(countryCode: $countryCode, first: $first, after: $after, windowHours: $windowHours, canonicalTopicIds: $canonicalTopicIds, language: $language) {
+
+      headlines {
+        stableClusterId
+        clusterSize
+        article {
+          _id
+          title
+          title_en_internal_only
+          description
+          description_en_internal_only
+          pubDate
+          article_url
+          image_url
+          creator
+          source_uri
+          original_language_code
+          geo_tags {
+            city
+            region
+            countryCode
+          }
+          event_type
+          entities
+          publicationSource {
+            _id
+            publication_name
+            country_code
+          }
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      editionBuiltAt
+      headlines {
+        publisherCount
+      }
+    }
+  }
+`,
+
   GetWorldHeadlinesForLanguage: `
   query GetWorldHeadlinesForLanguage($countryCode: String, $first: Int, $after: String, $windowHours: Int, $canonicalTopicIds: [ID!], $language: String) {
     worldHeadlines(countryCode: $countryCode, first: $first, after: $after, windowHours: $windowHours, canonicalTopicIds: $canonicalTopicIds, language: $language) {
