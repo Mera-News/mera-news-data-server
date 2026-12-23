@@ -2600,7 +2600,6 @@ export class ArticlesForTopicsService {
           // Before the sort, so the sort never holds the vectors.
           { $project: HEAVY_ARTICLE_FIELDS_EXCLUSION },
           { $sort: { createdAt: -1, _id: -1 } },
-          { $limit: TOPIC_MATCH_BUDGET },
         ] as any[])
         .exec();
 
@@ -2633,9 +2632,9 @@ export class ArticlesForTopicsService {
     );
     // Here and not in the stages: the index does not declare the field as a
     // filter, and the search has to see every row it returned.
-    const rows = found.filter(
-      (r) => r.url_security_state !== UrlSecurityState.INSECURE,
-    );
+    const rows = found
+      .filter((r) => r.url_security_state !== UrlSecurityState.INSECURE)
+      .slice(0, TOPIC_MATCH_BUDGET);
     if (places && (await places).pending) {
       await this.cacheManager.set(
         matchesKey,

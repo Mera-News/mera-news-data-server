@@ -397,8 +397,12 @@ describe('topic matches, newest first, with place-name matches', () => {
     }
   });
 
-  it('filters a new topic by its place without searching again', async () => {
-    const text = 'Lyon street art';
+  // With no place both articles can only come from the first search's matches.
+  it.each([
+    ['its place', 'Lyon street art', ['Lyon'], 1],
+    ['no place', 'Lyon street art murals', [], 2],
+  ])('answers a new topic with %s without searching again', async (...args) => {
+    const [, text, names, left] = args;
     const inLyon = await article(
       'Lyon street art festival opens',
       hoursAgo(1),
@@ -415,7 +419,7 @@ describe('topic matches, newest first, with place-name matches', () => {
       .spyOn(gen, 'generatePlaceTerms')
       .mockImplementation(async () => {
         await generated;
-        return { status: 'ok' as const, names: ['Lyon'] };
+        return { status: 'ok' as const, names };
       });
     const now = jest.spyOn(Date, 'now');
     try {
@@ -434,7 +438,7 @@ describe('topic matches, newest first, with place-name matches', () => {
       const later = Date.now() + 61_000;
       now.mockImplementation(() => later);
 
-      expect(await resolve(text)).toEqual([inLyon]);
+      expect(await resolve(text)).toEqual([inLyon, elsewhere].slice(0, left));
       expect(fake.calls).toHaveLength(1);
     } finally {
       now.mockRestore();
