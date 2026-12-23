@@ -65,6 +65,7 @@ import {
   TOPIC_MATCH_BUDGET,
   createdAtPrefilter,
   windowedVectorSearch,
+  windowedVectorStages,
 } from '@mera/shared/retrieval/windowed-vector-search';
 import {
   PLACE_TERMS_PROMPT_VERSION,
@@ -2589,10 +2590,11 @@ export class ArticlesForTopicsService {
   private async vectorMatches(
     key: string,
     queryVector: number[],
-    since: Date,
+    strict: boolean,
     places: Promise<PlaceAnchor> | null,
   ): Promise<(Record<string, unknown> & MatchedRow)[]> {
     type Row = Record<string, unknown> & MatchedRow;
+    const since = cutoffFor(strict);
     const read = (stages: Record<string, any>[]) =>
       this.newsArticleModel
         .aggregate<Row>([
@@ -2621,15 +2623,17 @@ export class ArticlesForTopicsService {
       return rows.map((r) => ({ ...r, score: scores.get(idOf(r)) }));
     }
 
-    const found = await windowedVectorSearch(
-      {
-        queryVector,
-        since,
-        minScore: this.floors.search,
-        prefilter: this.createdAtPrefilter,
-      },
-      read,
-    );
+    const search = {
+      queryVector,
+      since,
+      minScore: strict ? this.floors.search : this.floors.topic,
+      prefilter: this.createdAtPrefilter,
+    };
+    // A followed story's lower floor and longer window usually match more than
+    // a first batch holds, so it would only pay for a second search.
+    const found = strict
+      ? await read(windowedVectorStages(search))
+      : await windowedVectorSearch(search, read);
     // Here and not in the stages: the index does not declare the field as a
     // filter, and the search has to see every row it returned.
     const rows = found
@@ -2665,7 +2669,7 @@ export class ArticlesForTopicsService {
     // Articles naming the place join the vector matches, whatever their
     // score. Both reads run together; the place read never rejects.
     const [searchRows, placeArticles] = await Promise.all([
-      this.vectorMatches(key, queryEmbedding, cutoffDate, places),
+      this.vectorMatches(key, queryEmbedding, strict, places),
       this.placeNamesFor(place, places).then((n) =>
         this.placeNameMatches(n, cutoffDate),
       ),

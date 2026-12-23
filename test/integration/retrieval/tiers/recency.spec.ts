@@ -460,6 +460,13 @@ describe('topic matches, newest first, with place-name matches', () => {
     expect(call.filter).toEqual({ createdAt: { $gte: expect.any(Date) } });
     expect(call.limit).toBe(200);
     expect(call.numCandidates).toBe(2000);
+
+    // A followed story asks for its whole budget in one search.
+    const story = 'Utrecht cycling lanes dispute';
+    await seedStory(story);
+    fake.calls.length = 0;
+    await resolve(story, true);
+    expect(fake.calls.map((c) => c.limit)).toEqual([1000]);
   });
 
   /** A followed-story row whose names, place and gates are already resolved. */
