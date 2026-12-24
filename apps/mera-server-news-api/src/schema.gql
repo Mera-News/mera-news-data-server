@@ -497,7 +497,7 @@ enum PublisherArticleOrder {
   NEWEST
 
   """
-  Last 24h, top stories first. A publisher: one article per story, ranked by how many publications carry it. A country: ranked by largest cluster size.
+  Last 24h, top stories first. A publisher: the last 48h when it has none in 24h, one article per story, ranked by how many publications carry it. A country: ranked by largest cluster size.
   """
   TOP_HEADLINES
 }
@@ -539,7 +539,7 @@ type Query {
   articlesForPublicationSource(after: String, first: Int = 20, publicationSourceId: ID!): ArticlesForPublicationSourceResponse!
 
   """
-  A publisher's articles across all its feeds. Default order TOP_HEADLINES: last 24h, one article per story, ranked by how many publications carry the story, then cluster size, then newest. order NEWEST: newest first over 48h.
+  A publisher's articles across all its feeds. Default order TOP_HEADLINES: last 24h (48h when the publisher has nothing in 24h), one article per story, ranked by how many publications carry the story, then cluster size, then newest. order NEWEST: newest first over 48h.
   """
   articlesForPublisher(
     after: String

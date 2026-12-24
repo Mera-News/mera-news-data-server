@@ -317,8 +317,8 @@ export class NewsArticleService {
 
   /**
    * A publisher's articles across all its feeds. `TOP_HEADLINES` is its last
-   * 24h, one card per story, ranked by how many publications carry the story
-   * (see `publisherTopHeadlineIds`); `NEWEST` is newest first over 48h.
+   * 24h (48h when that is empty), one card per story, ranked by how many
+   * publications carry the story (see `publisherTopHeadlineIds`); `NEWEST` is newest first over 48h.
    */
   async articlesForPublisher(
     newsPublisherId: string,
@@ -399,7 +399,7 @@ export class NewsArticleService {
   }
 
   /**
-   * A publisher's last-24h article ids, one per story, best first: how many
+   * A publisher's last-24h article ids (last 48h when it has none in 24h), one per story, best first: how many
    * publications carry the story (the edition's `publisherCount` for the
    * story's `stableClusterId`, in GLOBAL or a country the publisher's feeds
    * are in), then the story's largest live cluster, then newest. A story in
@@ -424,9 +424,17 @@ export class NewsArticleService {
         sources.map((s) => s.country_code).filter((c): c is string => !!c),
       ),
     ];
-    const cutoff = new Date(
-      Date.now() - TOP_HEADLINES_WINDOW_HOURS * MS_PER_HOUR,
-    );
+    const within = (hours: number) => ({
+      publicationSourceId: { $in: sources.map((s) => s._id) },
+      createdAt: { $gte: new Date(Date.now() - hours * MS_PER_HOUR) },
+      ...SERVABLE_URL_SECURITY_FILTER,
+    });
+    // A quiet day must not blank the list while `NEWEST` still shows articles.
+    const match = (await this.newsArticleModel.exists(
+      within(TOP_HEADLINES_WINDOW_HOURS),
+    ))
+      ? within(TOP_HEADLINES_WINDOW_HOURS)
+      : within(NEWEST_WINDOW_HOURS);
 
     const [articles, editions] = await Promise.all([
       this.newsArticleModel
@@ -440,13 +448,7 @@ export class NewsArticleService {
             stableClusterId?: string | null;
           }[];
         }>([
-          {
-            $match: {
-              publicationSourceId: { $in: sources.map((s) => s._id) },
-              createdAt: { $gte: cutoff },
-              ...SERVABLE_URL_SECURITY_FILTER,
-            },
-          },
+          { $match: match },
           { $project: { _id: 1, createdAt: 1, story_key: 1 } },
           {
             $lookup: {

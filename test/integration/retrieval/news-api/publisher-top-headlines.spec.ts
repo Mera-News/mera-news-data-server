@@ -130,4 +130,49 @@ describe('articlesForPublisher TOP_HEADLINES', () => {
       false,
     );
   });
+
+  it('looks back 48h only when the publisher has nothing in the last 24h', async () => {
+    const publisher = await seedPublisher(api.connection);
+    const source = await seedSource(api.connection, {
+      newsPublisherId: publisher,
+    });
+    const at = (h: number) =>
+      seedArticle(api.connection, { source, createdAt: hoursAgo(h) });
+    const newer = await at(28);
+    const older = await at(40);
+    await at(50);
+
+    const one = await api.gql<Page>(QUERY, {
+      id: String(publisher),
+      first: 1,
+    });
+    const p1 = one.body.data!.articlesForPublisher;
+    const two = await api.gql<Page>(QUERY, {
+      id: String(publisher),
+      first: 1,
+      after: p1.pageInfo.endCursor,
+    });
+    const p2 = two.body.data!.articlesForPublisher;
+
+    expect(p1.articles.map((a) => a._id)).toEqual([String(newer)]);
+    expect(p2.articles.map((a) => a._id)).toEqual([String(older)]);
+    expect(p2.pageInfo.hasNextPage).toBe(false);
+  });
+
+  it('keeps to the last 24h when the publisher has an article in it', async () => {
+    const publisher = await seedPublisher(api.connection);
+    const source = await seedSource(api.connection, {
+      newsPublisherId: publisher,
+    });
+    const at = (h: number) =>
+      seedArticle(api.connection, { source, createdAt: hoursAgo(h) });
+    const fresh = await at(2);
+    await at(28);
+
+    const res = await api.gql<Page>(QUERY, { id: String(publisher) });
+
+    expect(
+      res.body.data!.articlesForPublisher.articles.map((a) => a._id),
+    ).toEqual([String(fresh)]);
+  });
 });
