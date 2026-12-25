@@ -397,7 +397,7 @@ export class InternalNewsResolver {
   @Query(() => ArticlesForPlaceResponse, {
     name: 'articlesForPlace',
     description:
-      "A town's stories of the last 48h, then its province's that the town does not show, one article per story. region and city are names as placeSearch answers them.",
+      "A town's stories of the last 48h, then its province's that the town does not show, one article per story. city is a placeSearch result's normalized, not its shown name; region is its region.",
   })
   async articlesForPlace(
     @Args('countryCode', { type: () => String }) countryCode: string,

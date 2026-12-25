@@ -81,7 +81,9 @@ const topPageSize = (first: number) =>
     MAX_PUBLISHER_TOP_PAGE_SIZE,
   );
 
-const notAName = (name: string) => name.length > 100 || !/\p{L}/u.test(name);
+const MAX_PLACE_NAME = 100;
+const notAName = (name: string) =>
+  name.length > MAX_PLACE_NAME || !/\p{L}/u.test(name);
 
 /**
  * How `articlesForPublisher` orders a publisher's articles.
@@ -599,7 +601,7 @@ export class NewsArticleService {
     if (
       !/^[a-z]{2}$/i.test(countryCode) ||
       notAName(city) ||
-      (region != null && notAName(region))
+      (region?.length ?? 0) > MAX_PLACE_NAME
     ) {
       throw new GraphQLError('Not a place', {
         extensions: { code: 'BAD_USER_INPUT' },
@@ -624,7 +626,7 @@ export class NewsArticleService {
       province ? this.placeStories(province, scopeKeys) : [],
     ]);
     const own = town.slice(0, MAX_CITY_STORIES);
-    const seen = new Set(own.flatMap((story) => story.keys));
+    const seen = new Set(town.flatMap((story) => story.keys));
     const list = [
       ...own.map((story) => ({ id: story.id, level: 'CITY' as const })),
       ...wider

@@ -547,7 +547,7 @@ type Query {
     order: PublisherArticleOrder = TOP_HEADLINES
   ): ArticlesForPublicationSourceResponse!
   """
-  A town's stories of the last 48h, then its province's that the town does not show, one article per story. region and city are names as placeSearch answers them.
+  A town's stories of the last 48h, then its province's that the town does not show, one article per story. city is a placeSearch result's normalized, not its shown name; region is its region.
   """
   articlesForPlace(after: String, city: String!, countryCode: String!, first: Int = 20, region: String): ArticlesForPlaceResponse!
   articlesForPublicationSource(after: String, first: Int = 20, publicationSourceId: ID!): ArticlesForPublicationSourceResponse!

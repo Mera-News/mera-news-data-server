@@ -287,7 +287,6 @@ describe('articlesForPlace', () => {
       { cc: 'NL', city: MARKER.repeat(10) },
       { cc: 'NL', city: MARKER, region: MARKER.repeat(10) },
       { cc: 'NL', city: '123' },
-      { cc: 'NL', city: MARKER, region: ' ' },
     ];
     const capture = captureLogs();
     try {
