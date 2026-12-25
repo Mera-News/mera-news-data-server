@@ -7,6 +7,7 @@
  *      re-drives (an embedding failure persists its translation),
  *   2. reads Mongo ONCE for publicationSourceId (retrieval enrichment) and the
  *      idempotency check (a present retrieval vector = already projected → drop),
+ *      and, with `PLACE_TAGS_ENABLED`, works out the places each story is news of,
  *   3. chunks at Jina caps and issues direct `provider.embed` calls (retrieval +
  *      text-matching) per chunk under a shared cockatiel policy,
  *   4. settles ALL chunks (Promise.allSettled: a job never dies
@@ -45,6 +46,14 @@ import {
   buildProviderResiliencePolicy,
   DEFAULT_PROVIDER_RESILIENCE,
 } from '@mera/shared';
+import { readBool } from '@mera/shared/config/env-choice';
+import { toPlaceCountryCode } from '@mera/shared/enrichment/place-gazetteer';
+import {
+  LazyPlaceNames,
+  PLACE_NAMES,
+  placesOf,
+  type PlaceNames,
+} from '@mera/shared/place/place-rule';
 import { packSignBits } from '@mera/shared/vector/pack-sign-bits';
 import { isCalibratedEmbedding } from '@mera/shared/embedding-provider/embedding-config';
 import { classifyCanonical } from '@mera/shared/enrichment/category-tree';
@@ -57,6 +66,7 @@ const PUB_SOURCE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 interface PublicationSourceInfo {
   countryName: string | null;
   category: string | null;
+  countryCode: string | null;
 }
 
 export interface GenerateEmbeddingBatchResult {
@@ -77,6 +87,7 @@ interface EmbedCandidate {
   source: 'english_original' | 'english_translation';
   retrievalText: string;
   matchingText: string;
+  places: string[];
   /** The translation delta already in the cache (carried through untouched). */
   cacheEntry?: ArticleCacheEntry;
 }
@@ -87,6 +98,7 @@ export class GenerateEmbeddingService {
   private readonly maxBatch: number;
   private readonly policy: IPolicy;
   private readonly calibrated: boolean;
+  private readonly placeTags: boolean;
 
   constructor(
     @InjectModel(NewsArticle.name)
@@ -99,7 +111,9 @@ export class GenerateEmbeddingService {
     private readonly cache: ArticleCacheService,
     config: ConfigService,
     private readonly canonicalIndex: CanonicalTopicIndex,
+    @Inject(PLACE_NAMES) private readonly placeNames: LazyPlaceNames,
   ) {
+    this.placeTags = readBool(config, 'PLACE_TAGS_ENABLED', false);
     this.calibrated = isCalibratedEmbedding(config);
     this.maxBatch = config.get<number>('JINA_BATCH_TEXTS', 500);
     const maxInflight = config.get<number>('JINA_MAX_INFLIGHT', 3);
@@ -167,7 +181,7 @@ export class GenerateEmbeddingService {
     const articles = await this.newsArticleModel
       .find({ _id: { $in: objectIds } })
       .select(
-        '+embedding_article_data_retrieval publicationSourceId title ' +
+        '+embedding_article_data_retrieval publicationSourceId title article_url ' +
           'title_en_internal_only description_en_internal_only embedding_text_source',
       )
       .lean();
@@ -185,6 +199,7 @@ export class GenerateEmbeddingService {
 
     let alreadyEmbedded = 0;
     let missing = 0;
+    const names = await this.loadPlaceNames();
 
     for (const id of articleIds) {
       const doc = byId.get(id);
@@ -226,9 +241,20 @@ export class GenerateEmbeddingService {
         doc.embedding_text_source ??
         (titleEn === doc.title ? 'english_original' : 'english_translation');
 
-      const { countryName, category } = await this.getPublicationSourceInfo(
-        doc.publicationSourceId?.toString(),
-      );
+      const { countryName, category, countryCode } =
+        await this.getPublicationSourceInfo(
+          doc.publicationSourceId?.toString(),
+        );
+      const placeCountry = toPlaceCountryCode(countryCode);
+      const places =
+        names && placeCountry
+          ? placesOf(names, {
+              title: titleEn,
+              description: descriptionEn,
+              url: doc.article_url,
+              countryCode: placeCountry,
+            })
+          : [];
 
       candidates.push({
         id,
@@ -244,6 +270,7 @@ export class GenerateEmbeddingService {
           category,
         ),
         matchingText: buildArticleData(titleEn, descriptionEn, null, null),
+        places,
         cacheEntry,
       });
     }
@@ -258,6 +285,7 @@ export class GenerateEmbeddingService {
     const canonicalIndex = await this.canonicalIndex.get();
     let categorized = 0;
     let embedded = 0;
+    let placed = 0;
     settled.forEach((outcome, i) => {
       const chunk = chunks[i];
       if (outcome.status === 'rejected') {
@@ -290,6 +318,7 @@ export class GenerateEmbeddingService {
           ? classifyCanonical(matching[j], canonicalIndex)
           : [];
         if (links.length > 0) categorized++;
+        if (cand.places.length > 0) placed++;
         cacheWrites.push({
           // Carry the translation delta through untouched, add both vectors.
           articleId: cand.id,
@@ -307,6 +336,7 @@ export class GenerateEmbeddingService {
           vectorSidecarPacked,
           embeddingCompletedAt: nowIso,
           ...(links.length > 0 ? { canonical_links: links } : {}),
+          ...(cand.places.length > 0 ? { places: cand.places } : {}),
         });
         successIds.push(cand.id);
       });
@@ -325,7 +355,8 @@ export class GenerateEmbeddingService {
     this.logger.log(
       `embed batch: requested=${requested} embedded=${embedded} ` +
         `alreadyEmbedded=${alreadyEmbedded} failed=${failed} ` +
-        `categorized=${categorized} missing=${missing} → project=${successIds.length}`,
+        `categorized=${categorized} placed=${placed} missing=${missing} ` +
+        `→ project=${successIds.length}`,
     );
 
     return {
@@ -336,6 +367,19 @@ export class GenerateEmbeddingService {
       missing,
       successIds,
     };
+  }
+
+  /** A list that cannot be read leaves this run's stories without places. */
+  private async loadPlaceNames(): Promise<PlaceNames | undefined> {
+    if (!this.placeTags) return undefined;
+    try {
+      return await this.placeNames.get();
+    } catch (error) {
+      this.logger.warn(
+        `Place names not loaded: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
   }
 
   /** Embed one chunk's retrieval + text-matching inputs under the shared policy. */
@@ -428,19 +472,21 @@ export class GenerateEmbeddingService {
   }
 
   /**
-   * Look up country name and category for a publication source, with Redis caching.
+   * Look up country name, country code and category for a publication source, with Redis caching.
    */
   async getPublicationSourceInfo(
     publicationSourceId: string | undefined,
   ): Promise<PublicationSourceInfo> {
-    if (!publicationSourceId) return { countryName: null, category: null };
+    const none = { countryName: null, category: null, countryCode: null };
+    if (!publicationSourceId) return none;
 
     const cacheKey = `${PUB_SOURCE_CACHE_PREFIX}${publicationSourceId}`;
 
     try {
       const cached =
         await this.cacheManager.get<PublicationSourceInfo>(cacheKey);
-      if (cached !== undefined && cached !== null) {
+      // An entry without a country code was written by an older build.
+      if (cached && cached.countryCode !== undefined) {
         return cached;
       }
 
@@ -456,7 +502,11 @@ export class GenerateEmbeddingService {
 
       const category = pubSource?.category || null;
 
-      const info: PublicationSourceInfo = { countryName, category };
+      const info: PublicationSourceInfo = {
+        countryName,
+        category,
+        countryCode: pubSource?.country_code ?? null,
+      };
 
       if (countryName || category) {
         await this.cacheManager.set(cacheKey, info, PUB_SOURCE_CACHE_TTL_MS);
@@ -467,7 +517,7 @@ export class GenerateEmbeddingService {
       this.logger.warn(
         `Failed to look up publication source ${publicationSourceId}: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return { countryName: null, category: null };
+      return none;
     }
   }
 }

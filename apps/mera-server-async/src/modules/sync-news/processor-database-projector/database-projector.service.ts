@@ -397,6 +397,9 @@ export class DatabaseProjectorService {
     if (entry.embeddingCompletedAt) {
       set.embeddingCompletedAt = new Date(entry.embeddingCompletedAt);
     }
+    if (entry.places?.length) {
+      set.places = entry.places;
+    }
     if (entry.original_language_code) {
       // The per-article CLD3 self-correction from translate-article
       // overrides the (possibly wrong) per-batch/feed-declared code stamped

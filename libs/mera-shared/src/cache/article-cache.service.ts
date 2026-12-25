@@ -72,6 +72,8 @@ export interface ArticleCacheEntry {
   embeddingCompletedAt?: string;
   /** Confident canonical L1 topics from the embed step (linked by the projector). */
   canonical_links?: { topicId: string; confidence: number }[];
+  /** `places` keys from the embed step. */
+  places?: string[];
 }
 
 export interface ArticleCacheServiceOptions {
@@ -127,6 +129,7 @@ interface WireEntry {
   textMatching?: string;
   vectorSidecarPacked?: string;
   canonical_links?: { topicId: string; confidence: number }[];
+  places?: string[];
 }
 
 export class ArticleCacheService {
@@ -288,6 +291,7 @@ export class ArticleCacheService {
         : undefined,
       vectorSidecarPacked: entry.vectorSidecarPacked,
       canonical_links: entry.canonical_links,
+      places: entry.places,
     };
     return JSON.stringify(wire);
   }
@@ -312,6 +316,7 @@ export class ArticleCacheService {
           : undefined,
         vectorSidecarPacked: wire.vectorSidecarPacked,
         canonical_links: wire.canonical_links,
+        places: wire.places,
       };
     } catch (err) {
       this.logger.warn(

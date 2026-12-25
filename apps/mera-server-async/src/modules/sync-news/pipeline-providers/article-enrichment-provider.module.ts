@@ -11,6 +11,7 @@ import {
   LazyPlaceGazetteer,
   PLACE_GAZETTEER,
 } from '@mera/shared/enrichment/place-gazetteer';
+import { LazyPlaceNames, PLACE_NAMES } from '@mera/shared/place/place-rule';
 import {
   Place,
   PlaceDocument,
@@ -28,7 +29,8 @@ import {
  * collection. The model is injected here but the collection is read LAZILY,
  * on the first enrichment batch, so booting the async app never reads it and
  * no other app ever does. `PLACE_GAZETTEER` is the same lazy load for ingest,
- * which reads a desk's place from an article address.
+ * which reads a desk's place from an article address. `PLACE_NAMES` is the
+ * embed step's lazy load, for the places a story is news of.
  */
 @Global()
 @Module({
@@ -52,7 +54,13 @@ import {
         new LazyPlaceGazetteer(placeRowsLoader(placeModel, config)),
       inject: [ConfigService, getModelToken(Place.name)],
     },
+    {
+      provide: PLACE_NAMES,
+      useFactory: (config: ConfigService, placeModel: Model<PlaceDocument>) =>
+        new LazyPlaceNames(placeRowsLoader(placeModel, config)),
+      inject: [ConfigService, getModelToken(Place.name)],
+    },
   ],
-  exports: [ARTICLE_ENRICHMENT_PROVIDER, PLACE_GAZETTEER],
+  exports: [ARTICLE_ENRICHMENT_PROVIDER, PLACE_GAZETTEER, PLACE_NAMES],
 })
 export class ArticleEnrichmentProviderModule {}
