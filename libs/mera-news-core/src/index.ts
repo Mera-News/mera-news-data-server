@@ -62,6 +62,7 @@ export {
 } from './news-article/news-article.service';
 export type { PublisherArticleSort } from './news-article/news-article.service';
 export { PublisherArticleOrder } from './news-article/dto/publisher-article-order.enum';
+export { ArticlesForPlaceResponse } from './news-article/dto/articles-for-place-response.dto';
 export { ArticlesForPublicationSourceResponse } from './news-article/dto/articles-for-publication-source-response.dto';
 export {
   EmbeddingSearchResponse,

@@ -24,6 +24,7 @@ import { PublicationSource } from '@mera/models/models/publication-source.model'
 import {
   ArticleClusterMemberships,
   ArticleSummary,
+  ArticlesForPlaceResponse,
   ArticlesForPublicationSourceResponse,
   ArticlesForTopicsByIdsResponse,
   ArticlesForTopicsService,
@@ -388,6 +389,31 @@ export class InternalNewsResolver {
     // original ordering cannot drift through this argument.
     return this.newsArticleService.articlesForPublisher(
       newsPublisherId,
+      first ?? DEFAULT_PAGE_SIZE,
+      after,
+    );
+  }
+
+  @Query(() => ArticlesForPlaceResponse, {
+    name: 'articlesForPlace',
+    description:
+      "A town's stories of the last 48h, then its province's that the town does not show, one article per story. region and city are names as placeSearch answers them.",
+  })
+  async articlesForPlace(
+    @Args('countryCode', { type: () => String }) countryCode: string,
+    @Args('city', { type: () => String }) city: string,
+    @Args('region', { type: () => String, nullable: true }) region?: string,
+    @Args('first', {
+      type: () => Int,
+      nullable: true,
+      defaultValue: DEFAULT_PAGE_SIZE,
+    })
+    first?: number,
+    @Args('after', { type: () => String, nullable: true }) after?: string,
+  ): Promise<ArticlesForPlaceResponse> {
+    assertOffsetCursor(after);
+    return this.newsArticleService.articlesForPlace(
+      { countryCode, region, city },
       first ?? DEFAULT_PAGE_SIZE,
       after,
     );

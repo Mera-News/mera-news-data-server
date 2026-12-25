@@ -3,7 +3,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { QueryFilter, Model, Types } from 'mongoose';
+import { QueryFilter, Model, Types, type PipelineStage } from 'mongoose';
 import {
   NewsArticle,
   NewsArticleDocument,
@@ -25,12 +25,15 @@ import {
   articleUrlKey,
 } from '@mera/shared';
 import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
+import { cityKey, regionKey } from '@mera/shared/place/place-key';
+import { GraphQLError } from 'graphql';
 import { Inject } from '@nestjs/common';
 import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
 } from '../embedding-provider/embedding-provider.port';
 import { ArticlesForPublicationSourceResponse } from './dto/articles-for-publication-source-response.dto';
+import { ArticlesForPlaceResponse } from './dto/articles-for-place-response.dto';
 import { EmbeddingSearchResponse } from './dto/embedding-search-response.dto';
 import {
   DEFAULT_PAGE_SIZE,
@@ -61,6 +64,24 @@ const NEWEST_WINDOW_HOURS = 48;
 export const MAX_NEWEST_PAGE_SIZE = 50;
 /** Page-size ceiling for a publisher's top headlines, as for the editions. */
 const MAX_PUBLISHER_TOP_PAGE_SIZE = 200;
+/** How many of a place's newest articles are ranked, and how many are listed. */
+const PLACE_CANDIDATES = 1000;
+const MAX_CITY_STORIES = 200;
+const MAX_REGION_STORIES = 100;
+
+/** A story in ranked order: its card article, and what marks it as that story. */
+interface RankedStory {
+  id: string;
+  keys: string[];
+}
+
+const topPageSize = (first: number) =>
+  Math.min(
+    Math.max(1, Math.floor(Number(first) || DEFAULT_PAGE_SIZE)),
+    MAX_PUBLISHER_TOP_PAGE_SIZE,
+  );
+
+const notAName = (name: string) => name.length > 100 || !/\p{L}/u.test(name);
 
 /**
  * How `articlesForPublisher` orders a publisher's articles.
@@ -336,10 +357,7 @@ export class NewsArticleService {
         after,
       );
     }
-    const pageSize = Math.min(
-      Math.max(1, Math.floor(Number(first) || DEFAULT_PAGE_SIZE)),
-      MAX_PUBLISHER_TOP_PAGE_SIZE,
-    );
+    const pageSize = topPageSize(first);
     const cursor = after ? decodeOffsetCursor(after) : null;
     // A cursor this order cannot read (an older keyset one) ends the list: a
     // restart would hand back rows the caller already holds as a new page.
@@ -355,37 +373,10 @@ export class NewsArticleService {
     const pageIds = ids.slice(offset, offset + pageSize);
     const hasNextPage = offset + pageSize < ids.length;
 
-    const rows = (await this.newsArticleModel
-      .aggregate([
-        {
-          $match: {
-            _id: { $in: pageIds.map((id) => new Types.ObjectId(id)) },
-            ...SERVABLE_URL_SECURITY_FILTER,
-          },
-        },
-        {
-          $lookup: {
-            from: 'publication-source',
-            localField: 'publicationSourceId',
-            foreignField: '_id',
-            as: 'publicationSource',
-          },
-        },
-        {
-          $unwind: {
-            path: '$publicationSource',
-            preserveNullAndEmptyArrays: true,
-          },
-        },
-        { $project: { ...HEAVY_ARTICLE_FIELDS_EXCLUSION } },
-      ])
-      .exec()) as Array<NewsArticle & { _id: Types.ObjectId }>;
-    const byId = new Map(rows.map((r) => [String(r._id), r]));
-    // A row that expired since the list was cached drops its slot.
-    const kept = pageIds.flatMap((id, i) => {
-      const row = byId.get(id);
-      return row ? [{ row, position: offset + i + 1 }] : [];
-    });
+    const kept = (await this.readInOrder(pageIds)).map(({ row, index }) => ({
+      row,
+      position: offset + index + 1,
+    }));
 
     return {
       articles: kept.map((k) => k.row) as unknown as NewsArticle[],
@@ -436,6 +427,30 @@ export class NewsArticleService {
       ? within(TOP_HEADLINES_WINDOW_HOURS)
       : within(NEWEST_WINDOW_HOURS);
 
+    const ids = (
+      await this.rankStories(
+        [
+          { $match: match },
+          { $project: { _id: 1, createdAt: 1, story_key: 1 } },
+        ],
+        scopeKeys,
+      )
+    ).map((story) => story.id);
+
+    await this.cacheManager.set(cacheKey, ids, TOP_HEADLINES_CACHE_TTL_MS);
+    return ids;
+  }
+
+  /**
+   * The articles `select` yields (`_id`, `createdAt`, `story_key`), one per
+   * story, best first: those from `freshSince` on, then by publications
+   * carrying the story in the `scopeKeys` editions, cluster size and newest.
+   */
+  private async rankStories(
+    select: PipelineStage[],
+    scopeKeys: string[],
+    freshSince = 0,
+  ): Promise<RankedStory[]> {
     const [articles, editions] = await Promise.all([
       this.newsArticleModel
         .aggregate<{
@@ -448,8 +463,7 @@ export class NewsArticleService {
             stableClusterId?: string | null;
           }[];
         }>([
-          { $match: match },
-          { $project: { _id: 1, createdAt: 1, story_key: 1 } },
+          ...select,
           {
             $lookup: {
               from: 'cluster-article-link',
@@ -518,21 +532,161 @@ export class NewsArticleService {
     });
     ranked.sort(
       (a, b) =>
+        Number(b.createdAt >= freshSince) - Number(a.createdAt >= freshSince) ||
         b.publisherCount - a.publisherCount ||
         b.clusterSize - a.clusterSize ||
         b.createdAt - a.createdAt ||
         (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
     );
     const seen = new Set<string>();
-    const ids: string[] = [];
+    const stories: RankedStory[] = [];
     for (const r of ranked) {
       if (r.keys.some((k) => seen.has(k))) continue;
       r.keys.forEach((k) => seen.add(k));
-      ids.push(r.id);
+      stories.push({ id: r.id, keys: r.keys });
     }
 
-    await this.cacheManager.set(cacheKey, ids, TOP_HEADLINES_CACHE_TTL_MS);
-    return ids;
+    return stories;
+  }
+
+  /** The servable rows of `ids`, in that order; a row gone since drops its slot. */
+  private async readInOrder(ids: string[]) {
+    const rows = (await this.newsArticleModel
+      .aggregate([
+        {
+          $match: {
+            _id: { $in: ids.map((id) => new Types.ObjectId(id)) },
+            ...SERVABLE_URL_SECURITY_FILTER,
+          },
+        },
+        {
+          $lookup: {
+            from: 'publication-source',
+            localField: 'publicationSourceId',
+            foreignField: '_id',
+            as: 'publicationSource',
+          },
+        },
+        {
+          $unwind: {
+            path: '$publicationSource',
+            preserveNullAndEmptyArrays: true,
+          },
+        },
+        { $project: { ...HEAVY_ARTICLE_FIELDS_EXCLUSION } },
+      ])
+      .exec()) as Array<NewsArticle & { _id: Types.ObjectId }>;
+    const byId = new Map(rows.map((r) => [String(r._id), r]));
+    return ids.flatMap((id, index) => {
+      const row = byId.get(id);
+      return row ? [{ row, index }] : [];
+    });
+  }
+
+  /**
+   * A town's stories of the last 48h, then its province's that the town does
+   * not already show. No wider part. The place asked for is never logged.
+   */
+  async articlesForPlace(
+    {
+      countryCode,
+      region,
+      city,
+    }: { countryCode: string; region?: string | null; city: string },
+    first: number = DEFAULT_PAGE_SIZE,
+    after?: string,
+  ): Promise<ArticlesForPlaceResponse> {
+    if (
+      !/^[a-z]{2}$/i.test(countryCode) ||
+      notAName(city) ||
+      (region != null && notAName(region))
+    ) {
+      throw new GraphQLError('Not a place', {
+        extensions: { code: 'BAD_USER_INPUT' },
+      });
+    }
+    const pageSize = topPageSize(first);
+    const cursor = after ? decodeOffsetCursor(after) : null;
+    if (after && !cursor) {
+      return {
+        articles: [],
+        levels: [],
+        pageInfo: { endCursor: null, hasNextPage: false, pageSize },
+      };
+    }
+    const offset = cursor?.offset ?? 0;
+
+    const country = countryCode.toUpperCase();
+    const scopeKeys = [GLOBAL_SCOPE_KEY, toHeadlineScopeKey(country)];
+    const province = regionKey(country, region);
+    const [town, wider] = await Promise.all([
+      this.placeStories(cityKey(country, region, city), scopeKeys),
+      province ? this.placeStories(province, scopeKeys) : [],
+    ]);
+    const own = town.slice(0, MAX_CITY_STORIES);
+    const seen = new Set(own.flatMap((story) => story.keys));
+    const list = [
+      ...own.map((story) => ({ id: story.id, level: 'CITY' as const })),
+      ...wider
+        .filter((story) => !story.keys.some((k) => seen.has(k)))
+        .slice(0, MAX_REGION_STORIES)
+        .map((story) => ({ id: story.id, level: 'REGION' as const })),
+    ];
+
+    const page = list.slice(offset, offset + pageSize);
+    const hasNextPage = offset + pageSize < list.length;
+    const kept = await this.readInOrder(page.map((item) => item.id));
+    return {
+      articles: kept.map((k) => k.row),
+      levels: kept.map((k) => page[k.index].level),
+      pageInfo: {
+        endCursor: hasNextPage ? encodeOffsetCursor(offset + pageSize) : null,
+        hasNextPage,
+        pageSize,
+      },
+    };
+  }
+
+  /**
+   * One place key's ranked stories, cached by the key alone. An empty list is
+   * not cached: any text can be asked for, and it must not fill the cache.
+   */
+  private async placeStories(
+    key: string,
+    scopeKeys: string[],
+  ): Promise<RankedStory[]> {
+    const cacheKey = `place-top:${key}`;
+    const cached = await this.cacheManager.get<RankedStory[]>(cacheKey);
+    if (cached) return cached;
+
+    const now = Date.now();
+    // Only fields of the `places_recent` index, so no article row is read.
+    const stories = await this.rankStories(
+      [
+        {
+          $match: {
+            places: key,
+            createdAt: {
+              $gte: new Date(now - NEWEST_WINDOW_HOURS * MS_PER_HOUR),
+            },
+            ...SERVABLE_URL_SECURITY_FILTER,
+          },
+        },
+        { $sort: { createdAt: -1 } },
+        { $limit: PLACE_CANDIDATES },
+        { $project: { _id: 1, createdAt: 1, story_key: 1 } },
+      ],
+      scopeKeys,
+      now - TOP_HEADLINES_WINDOW_HOURS * MS_PER_HOUR,
+    );
+    if (stories.length) {
+      await this.cacheManager.set(
+        cacheKey,
+        stories,
+        TOP_HEADLINES_CACHE_TTL_MS,
+      );
+    }
+    return stories;
   }
 
   /**

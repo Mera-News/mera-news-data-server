@@ -44,6 +44,7 @@ const EXPECTED_OPERATIONS = [
   'GetArticleIdsForPersonaForLanguage',
   'GetArticlesForCountry',
   'GetArticlesForCountryOrdered',
+  'GetArticlesForPlace',
   'GetArticlesForPublisher',
   'GetArticlesForPublisherNoOrder',
   'GetArticlesForStories',
