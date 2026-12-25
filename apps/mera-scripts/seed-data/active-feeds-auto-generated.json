@@ -58222,6 +58222,49 @@
   ],
   "IND": [
     {
+      "publication_name": "Telugu Vaadi TV",
+      "publication_website_uri": "https://www.teluguvaaditv.com/",
+      "publication_rss_feed_uris": [
+        {
+          "uri": "https://www.teluguvaaditv.com/feeds/posts/default?alt=rss",
+          "is_valid": true,
+          "validation_status": "valid",
+          "category": "News",
+          "language_code": "te",
+          "language_name": "Telugu"
+        },
+        {
+          "uri": "https://jobs.teluguvaaditv.com/feeds/posts/default?alt=rss",
+          "is_valid": true,
+          "validation_status": "valid",
+          "category": "Jobs",
+          "language_code": "te",
+          "language_name": "Telugu"
+        },
+        {
+          "uri": "https://ai.teluguvaaditv.com/feeds/posts/default?alt=rss",
+          "is_valid": true,
+          "validation_status": "valid",
+          "category": "AI",
+          "language_code": "te",
+          "language_name": "Telugu"
+        },
+        {
+          "uri": "https://knowledge.teluguvaaditv.com/feeds/posts/default?alt=rss",
+          "is_valid": true,
+          "validation_status": "valid",
+          "category": "Explainers",
+          "language_code": "en",
+          "language_name": "English"
+        }
+      ],
+      "publication_type": "digital_native",
+      "categories": [
+        "general_news",
+        "regional_news"
+      ]
+    },
+    {
       "publication_name": "Hosa Suddi",
       "publication_website_uri": "https://hosasuddi.in/",
       "publication_rss_feed_uris": [
