@@ -186,6 +186,14 @@ export class OpenRouterTranslationService {
     });
   }
 
+  /** Reads the model's reply; a subclass with another `body` reads its own shape. */
+  protected parse(
+    text: string,
+    items: TranslateInput[],
+  ): Map<string, TranslatedText> {
+    return parseLenientTranslations(text, items);
+  }
+
   /** Throws {@link TranslationInfraError}; a content refusal does not throw. */
   async translate(
     items: TranslateInput[],
@@ -316,7 +324,7 @@ export class OpenRouterTranslationService {
           return result;
         }
         const content = choice?.message?.content;
-        result.byId = parseLenientTranslations(
+        result.byId = this.parse(
           typeof content === 'string' ? content : '',
           items,
         );
