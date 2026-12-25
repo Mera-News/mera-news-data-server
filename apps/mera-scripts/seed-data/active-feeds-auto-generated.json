@@ -58234,22 +58234,6 @@
           "language_name": "Telugu"
         },
         {
-          "uri": "https://jobs.teluguvaaditv.com/feeds/posts/default?alt=rss",
-          "is_valid": true,
-          "validation_status": "valid",
-          "category": "Jobs",
-          "language_code": "te",
-          "language_name": "Telugu"
-        },
-        {
-          "uri": "https://ai.teluguvaaditv.com/feeds/posts/default?alt=rss",
-          "is_valid": true,
-          "validation_status": "valid",
-          "category": "AI",
-          "language_code": "te",
-          "language_name": "Telugu"
-        },
-        {
           "uri": "https://knowledge.teluguvaaditv.com/feeds/posts/default?alt=rss",
           "is_valid": true,
           "validation_status": "valid",
