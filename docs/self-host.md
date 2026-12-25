@@ -386,6 +386,9 @@ VECTOR_MIN_SCORE=0.78
 # the manual route in step 5), so topic searches keep their time window inside the search.
 VECTOR_SEARCH_CREATED_AT_FILTER=true
 
+# true marks which towns and provinces each new story is news of, for headlines by place.
+PLACE_TAGS_ENABLED=false
+
 # Name your install and a way to reach you, so publishers know who fetches their feeds.
 FEED_FETCH_USER_AGENT="my-news-server (contact: me@example.com)"
 
@@ -423,6 +426,7 @@ The settings this guide uses:
 | `NEWS_API_OPEN_RATE_LIMIT` | no | `60` | news API | Requests a minute per address in open mode. |
 | `MERA_NEWS_API_KEY` | unless open | | news API | The key callers send as `x-api-key`. Without it, and without open mode, the news API does not start. |
 | `LOCAL_SCHEDULES` | no | `false` | worker | `true` runs the hourly jobs inside the worker. |
+| `PLACE_TAGS_ENABLED` | no | `false` | worker | `true` marks which towns and provinces each new story is news of, which `articlesForPlace` lists. Needs the place names loaded with `seed-places`. |
 | `SEARCH_INDEX_CREATE` | no | `true` | worker | `false` never creates a search index. |
 | `FEED_FETCH_ALLOW_HOSTS` | no | | worker, scripts | Private hosts the fetcher may reach (step 10). |
 | `FEED_FETCH_USER_AGENT` | no | `mera-news-data-server (self-hosted)` | worker | The User-Agent of every feed fetch. |
