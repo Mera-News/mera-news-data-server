@@ -38,7 +38,9 @@ describe('NewsArticle story-dedup fields', () => {
   it('indexes none of them', () => {
     const fields = ['story_key', 'copy_keys', 'vector_sidecar_tm_packed'];
     // Schema.indexes() includes path-level `index: true` entries too.
-    for (const [spec] of NewsArticleSchema.indexes()) {
+    for (const [spec, options] of NewsArticleSchema.indexes()) {
+      // The place ranking index carries story_key so it reads no article row.
+      if (options.name === 'places_recent') continue;
       for (const f of fields) expect(Object.keys(spec)).not.toContain(f);
     }
     for (const f of fields) {

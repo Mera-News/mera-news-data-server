@@ -524,6 +524,13 @@ export class NewsArticle {
    */
   @Prop({ type: String, enum: URL_SECURITY_STATE_VALUES, required: false })
   url_security_state?: UrlSecurityState;
+
+  /**
+   * Towns and provinces the story is news of, as `place-key` spells them.
+   * Absent when there is none, never empty. Deliberately NOT a @Field.
+   */
+  @Prop({ type: [String], default: undefined })
+  places?: string[];
 }
 
 export const NewsArticleSchema = SchemaFactory.createForClass(NewsArticle);
@@ -555,6 +562,15 @@ NewsArticleSchema.index({ url_security_state: 1, createdAt: -1 });
 // the whole 48h window is sorted in memory. Mongoose builds it at boot
 // (autoIndex is on); a deployment with autoIndex off creates it by hand.
 NewsArticleSchema.index({ createdAt: -1, _id: -1 });
+
+// Carries every field the ranking reads, so a place is ranked without reading an article row.
+NewsArticleSchema.index(
+  { places: 1, createdAt: -1, url_security_state: 1, story_key: 1, _id: 1 },
+  {
+    name: 'places_recent',
+    partialFilterExpression: { places: { $exists: true } },
+  },
+);
 
 // 48h retention enforced by a MongoDB TTL keyed on the payload `ingestedAt`
 // (NOT insert time) so replays cannot extend an article's life. TTL only acts
