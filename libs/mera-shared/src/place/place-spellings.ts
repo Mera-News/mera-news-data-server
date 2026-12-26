@@ -51,6 +51,7 @@ export const PLACE_SPELLINGS: Readonly<
   },
   TW: { chiayi: 'chiayi city', 'new taipei': 'new taipei city' },
   UA: { 'kryvyi rih': 'kryvyy rih' },
+  US: { 'washington d c': 'washington', 'washington dc': 'washington' },
   VN: { 'ho chi minh': 'ho chi minh city', 'quy nhon': 'qui nhon' },
   XK: { prishtina: 'pristina' },
   YE: { 'sana a': 'sanaa' },

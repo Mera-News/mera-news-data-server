@@ -10,6 +10,7 @@ import {
   isBareRegionCode,
   regionKey,
 } from './place-key';
+import { PLACE_NAMESAKES } from './place-namesakes';
 import { PLACE_SPELLINGS } from './place-spellings';
 
 const MIN_POPULATION_FOR_ALT_NAMES = 50_000;
@@ -38,6 +39,8 @@ interface Town {
   name: string;
   region: string | null;
   city: string;
+  /** Its own district, set only when a name of it is in `namesakes`. */
+  district?: string;
 }
 
 interface Country {
@@ -45,6 +48,8 @@ interface Country {
   own: Map<string, Town>;
   /** Other names, read only in address sections. */
   alt: Map<string, Town>;
+  /** Names that are also an area elsewhere: alone they do not mean the town. */
+  namesakes: Readonly<Record<string, string>>;
   /** Folded region name to the name as the list has it, longest first. */
   regions: Map<string, string>;
 }
@@ -62,7 +67,12 @@ export class PlaceNames {
     for (const row of sorted) {
       let country = countries.get(row.countryCode);
       if (!country) {
-        country = { own: new Map(), alt: new Map(), regions: new Map() };
+        country = {
+          own: new Map(),
+          alt: new Map(),
+          namesakes: PLACE_NAMESAKES[row.countryCode] ?? {},
+          regions: new Map(),
+        };
         countries.set(row.countryCode, country);
       }
       if (!row.region || isBareRegionCode(row.region)) continue;
@@ -130,6 +140,12 @@ export class PlaceNames {
         if (town) countries.get(cc)!.own.set(spelling, town);
       }
     }
+    for (const { own, alt, namesakes } of countries.values()) {
+      for (const [name, district] of Object.entries(namesakes)) {
+        const town = own.get(name) ?? alt.get(name);
+        if (town) town.district = district;
+      }
+    }
     return new PlaceNames(countries);
   }
 
@@ -145,15 +161,24 @@ function looksLikeName(word: string): boolean {
   return c.charCodeAt(0) > 127;
 }
 
-/** Towns named in a text, longest name first, up to four words. */
-function townsIn(text: string, { own }: Country): Town[] {
+/**
+ * Towns named in a text, longest name first, up to four words. A name that can
+ * only mean the town also puts it in `sure`.
+ */
+function townsIn(
+  text: string,
+  { own, namesakes }: Country,
+  sure: Set<Town>,
+): Town[] {
   const words = text.match(WORD) ?? [];
   const folded = words.map(foldPlaceName);
   const out: Town[] = [];
   for (let i = 0; i < words.length; i++) {
     for (let size = Math.min(4, words.length - i); size > 0; size--) {
-      const town = own.get(folded.slice(i, i + size).join(' '));
+      const name = folded.slice(i, i + size).join(' ');
+      const town = own.get(name);
       if (town && looksLikeName(words[i])) {
+        if (!(name in namesakes)) sure.add(town);
         if (!out.includes(town)) out.push(town);
         i += size - 1;
         break;
@@ -174,8 +199,16 @@ function regionsIn(text: string, { regions, own }: Country): string[] {
   return out;
 }
 
-function sectionTowns(path: string, { own, alt }: Country): Town[] {
-  const find = (key: string) => own.get(key) ?? alt.get(key);
+function sectionTowns(
+  path: string,
+  { own, alt, namesakes }: Country,
+  sure: Set<Town>,
+): Town[] {
+  const find = (key: string) => {
+    const town = own.get(key) ?? alt.get(key);
+    if (town && !(key in namesakes)) sure.add(town);
+    return town;
+  };
   const out: Town[] = [];
   // The last segment is the headline, never a section.
   for (const raw of path.split('/').filter(Boolean).slice(0, -1)) {
@@ -223,28 +256,42 @@ export function placesOf(
     return [];
   }
 
-  const inTitle = townsIn(title, country);
-  const inText = [...inTitle, ...townsIn(description, country)];
-  const sections = sectionTowns(path, country);
+  const sure = new Set<Town>();
+  const inTitle = townsIn(title, country, sure);
+  const inText = [...inTitle, ...townsIn(description, country, sure)];
+  const sections = sectionTowns(path, country, sure);
   const named = regionsIn(title, country);
 
-  const towns = sections.filter((town) => inText.includes(town));
+  const all = ` ${foldPlaceName(`${title} ${description} ${path}`)} `;
+  /** Sure of the town, or its own region or district is named as well. */
+  const isMeant = (town: Town) =>
+    sure.has(town) ||
+    [town.region, town.district].some(
+      (area) =>
+        area &&
+        !isBareRegionCode(area) &&
+        all.includes(` ${foldPlaceName(area)} `),
+    );
+
+  const found = sections.filter((town) => inText.includes(town));
   const [only] = inTitle;
   if (
     inTitle.length === 1 &&
-    !towns.includes(only) &&
+    !found.includes(only) &&
     sections.every((town) => town === only) &&
     !STOP.has(only.name)
   ) {
-    towns.push(only);
+    found.push(only);
   }
+  const towns = found.filter(isMeant);
 
   const regions = towns.map((town) => town.region);
   if (
-    !towns.length &&
+    !found.length &&
     sections.length === 1 &&
     !named.length &&
-    inText.every((town) => town === sections[0])
+    inText.every((town) => town === sections[0]) &&
+    isMeant(sections[0])
   ) {
     regions.push(sections[0].region);
   }

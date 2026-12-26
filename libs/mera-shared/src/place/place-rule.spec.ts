@@ -24,6 +24,15 @@ const names = PlaceNames.fromRows([
   row('DE', 'Halle', 'Saxony-Anhalt', 230_000),
   row('DE', 'Dresden', 'Saxony', 550_000),
   row('FR', 'Nice', 'Provence', 340_000),
+  row('FR', 'Vienne', 'Auvergne-Rhone-Alpes', 32_293),
+  row('FR', 'Poitiers', 'New Aquitaine', 85_960),
+  row('FR', 'Paris', 'Ile-de-France', 2_138_551),
+  row('ES', 'Madrid', 'Madrid', 3_255_944),
+  row('NL', 'Groningen', 'Groningen', 244_807),
+  row('BY', 'Minsk', 'Minsk City', 1_742_124),
+  row('US', 'Washington', 'District of Columbia', 689_545),
+  row('MX', 'Mexico City', 'Mexico City', 12_294_193, ['Mexico']),
+  row('AR', 'Chacabuco', 'Buenos Aires', 46_440),
   row('GB', 'Leeds', 'England', 500_000),
   row('GB', 'Dundee', 'Scotland', 150_000),
 ]);
@@ -100,6 +109,77 @@ describe('placesOf', () => {
       'NL|utrecht|utrecht',
       'NL|utrecht',
     ]);
+  });
+
+  describe('a town whose name is also an area elsewhere', () => {
+    const vienne = (title: string, path?: string, description?: string) =>
+      of(title, { cc: 'FR', path, description });
+    const VIENNE = [
+      'FR|auvergne rhone alpes|vienne',
+      'FR|auvergne rhone alpes',
+    ];
+
+    it('leaves out stories of the department', () => {
+      for (const [title, path, description] of [
+        ['Craftsmanship in the Vienne: a mixed year', '/vienne/artisanat-1'],
+        ['Events in the Vienne this weekend', '/centre-presse/animations-1'],
+        ['Farci Poitevin finds a buyer', '/vienne/commune/dissay/farci-1'],
+        [
+          'Man struck by a train: traffic interrupted south of Poitiers',
+          '/vienne/commune/liguge/train-1',
+          'The accident happened at Ligugé station in Vienne.',
+        ],
+      ]) {
+        expect(vienne(title, path, description)).toEqual([]);
+      }
+    });
+
+    it('takes the town when its own region or district is named', () => {
+      expect(vienne('Vienne bridge closed', '/isere/vienne/bridge')).toEqual(
+        VIENNE,
+      );
+      expect(
+        vienne(
+          'Vienne bridge closed',
+          undefined,
+          'The Auvergne-Rhône-Alpes region pays for the repair.',
+        ),
+      ).toEqual(VIENNE);
+    });
+
+    it('never reads a bare region code as the region', () => {
+      const coded = PlaceNames.fromRows([row('FR', 'Vienne', '84', 32_293)]);
+      expect(
+        placesOf(coded, {
+          title: 'Fire in the Vienne: 84 people safe',
+          countryCode: 'FR',
+        }),
+      ).toEqual([]);
+    });
+
+    it('takes the town when another of its names is used', () => {
+      expect(of('Washington bridge closed', { cc: 'US' })).toEqual([]);
+      expect(of('Washington, D.C. bridge closed', { cc: 'US' })).toEqual([
+        'US|district of columbia|washington',
+        'US|district of columbia',
+      ]);
+      expect(of('Bridge closed', { cc: 'MX', path: '/mexico/a' })).toEqual([]);
+      expect(
+        of('Mexico City bridge closed', { cc: 'MX', path: '/mexico/a' }),
+      ).toEqual(['MX|mexico city|mexico city', 'MX|mexico city']);
+    });
+
+    it('keeps a town that is in the area or beside it', () => {
+      for (const [cc, title, key] of [
+        ['FR', 'Paris', 'FR|ile de france|paris'],
+        ['ES', 'Madrid', 'ES|madrid|madrid'],
+        ['NL', 'Groningen', 'NL|groningen|groningen'],
+        ['BY', 'Minsk', 'BY|minsk city|minsk'],
+        ['AR', 'Chacabuco', 'AR|buenos aires|chacabuco'],
+      ]) {
+        expect(of(`${title} bridge closed`, { cc })).toContain(key);
+      }
+    });
   });
 
   it('gives only the region for a section alone', () => {
