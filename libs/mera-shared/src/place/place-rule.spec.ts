@@ -33,6 +33,9 @@ const names = PlaceNames.fromRows([
   row('US', 'Washington', 'District of Columbia', 689_545),
   row('MX', 'Mexico City', 'Mexico City', 12_294_193, ['Mexico']),
   row('AR', 'Chacabuco', 'Buenos Aires', 46_440),
+  row('MX', 'Toluca', 'Mexico', 223_876),
+  row('PA', 'Panama City', 'Panama', 408_168, ['Panama']),
+  row('US', 'Atlanta', 'Georgia', 520_070),
   row('GB', 'Leeds', 'England', 500_000),
   row('GB', 'Dundee', 'Scotland', 150_000),
 ]);
@@ -178,6 +181,45 @@ describe('placesOf', () => {
         ['AR', 'Chacabuco', 'AR|buenos aires|chacabuco'],
       ]) {
         expect(of(`${title} bridge closed`, { cc })).toContain(key);
+      }
+    });
+  });
+
+  describe('a province with the name of its own country', () => {
+    const mexico = (title: string, path?: string, description?: string) =>
+      of(title, { cc: 'MX', path, description });
+
+    it('leaves out national news', () => {
+      expect(mexico('Mexico enters the top 15 economies')).toEqual([]);
+      expect(mexico('Pope to visit Mexico', '/mexico/pope')).toEqual([]);
+      expect(mexico('Mexico City bridge closed')).toEqual([
+        'MX|mexico city|mexico city',
+        'MX|mexico city',
+      ]);
+      expect(of('Ham prices rise', { cc: 'PA', path: '/panama/a' })).toEqual(
+        [],
+      );
+    });
+
+    it('takes the province by a clear name or by a town in it', () => {
+      for (const title of [
+        'Five mayors arrested in Edomex',
+        'Estado de México closes a bridge',
+        'State of Mexico closes a bridge',
+      ]) {
+        expect(mexico(title)).toEqual(['MX|mexico']);
+      }
+      expect(
+        mexico('Mexico closes a bridge', undefined, 'The mayor of Toluca.'),
+      ).toEqual(['MX|mexico']);
+    });
+
+    it('leaves a province with the name of another country as it is', () => {
+      expect(of('Georgia judge voids a win', { cc: 'US' })).toEqual([
+        'US|georgia',
+      ]);
+      for (const cc of ['GB', 'FR', 'GE']) {
+        expect(of('Georgia votes today', { cc })).toEqual([]);
       }
     });
   });

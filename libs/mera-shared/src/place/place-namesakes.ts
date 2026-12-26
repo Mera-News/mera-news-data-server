@@ -1,7 +1,8 @@
+// Written by `scripts/place-namesakes.ts`; do not edit by hand.
 /**
- * Written by `scripts/place-namesakes.ts`; do not edit by hand.
- * Town names that also name an area the town is neither in nor beside, by
- * country: the folded name, then the town's own district where it is known.
+ * Town names that also name an area the town is neither in nor beside, or its
+ * country, by country: the folded name, then the town's own district where it
+ * is known.
  * Place names from GeoNames (https://www.geonames.org), licensed under CC BY
  * 4.0 (https://creativecommons.org/licenses/by/4.0/).
  */
@@ -24,6 +25,9 @@ export const PLACE_NAMESAKES: Readonly<
   BJ: {
     come: '',
     kouande: '',
+  },
+  BN: {
+    brunei: '',
   },
   BR: {
     acari: 'rio de janeiro',
@@ -93,6 +97,9 @@ export const PLACE_NAMESAKES: Readonly<
     telha: 'iguatu',
     'vila maria': 'sao paulo',
   },
+  BZ: {
+    belize: '',
+  },
   CA: {
     burlington: 'halton',
     fairview: 'metro vancouver regional district',
@@ -150,6 +157,9 @@ export const PLACE_NAMESAKES: Readonly<
   FR: {
     vienne: 'isere',
   },
+  GT: {
+    guatemala: 'municipio de guatemala',
+  },
   ID: {
     'kota batam': '',
   },
@@ -185,6 +195,7 @@ export const PLACE_NAMESAKES: Readonly<
   },
   KW: {
     'ar rabiyah': '',
+    kuwait: '',
   },
   KZ: {
     aqmola: '',
@@ -199,6 +210,9 @@ export const PLACE_NAMESAKES: Readonly<
   MN: {
     altai: '',
     darhan: '',
+  },
+  MO: {
+    macao: '',
   },
   MX: {
     allende: 'coatzacoalcos',
@@ -240,6 +254,9 @@ export const PLACE_NAMESAKES: Readonly<
     onicha: 'onitsha north',
     takum: '',
   },
+  PA: {
+    panama: 'distrito de panama',
+  },
   PH: {
     'cotabato city': '',
   },
@@ -247,8 +264,14 @@ export const PLACE_NAMESAKES: Readonly<
     haveli: 'okara district',
     nasirabad: 'qamber shahdadkot district',
   },
+  PR: {
+    'puerto rico': 'san juan antiguo barrio',
+  },
   PT: {
     'porto de mos': 'lagos',
+  },
+  PY: {
+    paraguay: 'asuncion',
   },
   RU: {
     oktyabrsk: '',
@@ -293,5 +316,100 @@ export const PLACE_NAMESAKES: Readonly<
   },
   ZA: {
     mpumalanga: 'ethekwini metropolitan municipality',
+  },
+};
+
+/**
+ * Provinces with the name of their own country, by country: the folded name,
+ * then the names that can only mean the province.
+ */
+export const COUNTRY_NAMED_REGIONS: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = {
+  GT: {
+    guatemala: [
+      'adart ghwatymala',
+      'astan gwatmala',
+      'canghwad kawtemala',
+      'dehpartament gvatehmala',
+      'departamant guatemala',
+      'departament de guatemala',
+      'departamento de guatemala',
+      'departamento guatemala',
+      'departemen guatemala',
+      'dipartimento di guatemala',
+      'goyatemala bibhaga',
+      'gua de ma la sheng',
+      'guatemaala',
+      'guatemala depairtment',
+      'guatemala departmani',
+      'guatemala department',
+      'guatemala koan',
+      'guatemala megye',
+      'guatemara xian',
+      'guwaatemala',
+      'gvatemala dipartment',
+      'gvatemala ilakhe',
+      'gvatemala vibhaga',
+      'gvatemalas departements',
+      'gvatemalos departamentas',
+      'gwatemallaju',
+      'kuttemalai turai',
+      'watimala suyu',
+      'wei de ma la sheng',
+    ],
+  },
+  MX: {
+    mexico: [
+      'civitas mexici',
+      'delstaten mexico',
+      'edomex',
+      'estado de meshiko',
+      'estado de mexico',
+      'estado han mehiko',
+      'estado ng mexico',
+      'estado sa mehiko',
+      'estado ti mehiko',
+      'estat de mexic',
+      'estat de mexico',
+      'estato de mexico',
+      'estau de mexicu',
+      'etat de mexico',
+      'megsikoju',
+      'mehiko zhou',
+      'mekcikko manilam',
+      'mekhiko',
+      'meksikas',
+      'meksiko rajya',
+      'mexico chiu',
+      'mexico osariik',
+      'mexico state',
+      'mexikoko estatua',
+      'mexikoo',
+      'mishiku suyu',
+      'mixiku suyu',
+      'mkzyk ayalt',
+      'mo xi ge zhou',
+      'politeia tou mexikou',
+      'rath meksiko',
+      'ryast myksykw',
+      'shtat mekhika',
+      'stat meksiko',
+      'state o mexico',
+      'state of mexico',
+      'stato mexico',
+      'talaith mecsico',
+      'tetavore mehiko',
+      'tlatocayotl mexico',
+      'wlayt mksykw',
+      'wlayt myksykw',
+      'xe s ta do de meksiko',
+    ],
+  },
+  PA: {
+    panama: ['provincia de panama'],
+  },
+  TW: {
+    taiwan: ['tai wan sheng or tai wan sheng', 'taiwan seong'],
   },
 };

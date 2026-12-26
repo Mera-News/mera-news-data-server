@@ -10,7 +10,7 @@ import {
   isBareRegionCode,
   regionKey,
 } from './place-key';
-import { PLACE_NAMESAKES } from './place-namesakes';
+import { COUNTRY_NAMED_REGIONS, PLACE_NAMESAKES } from './place-namesakes';
 import { PLACE_SPELLINGS } from './place-spellings';
 
 const MIN_POPULATION_FOR_ALT_NAMES = 50_000;
@@ -52,6 +52,8 @@ interface Country {
   namesakes: Readonly<Record<string, string>>;
   /** Folded region name to the name as the list has it, longest first. */
   regions: Map<string, string>;
+  /** Regions named as their country, with the names only they have. */
+  countryNamed: Readonly<Record<string, readonly string[]>>;
 }
 
 export class PlaceNames {
@@ -72,6 +74,7 @@ export class PlaceNames {
           alt: new Map(),
           namesakes: PLACE_NAMESAKES[row.countryCode] ?? {},
           regions: new Map(),
+          countryNamed: COUNTRY_NAMED_REGIONS[row.countryCode] ?? {},
         };
         countries.set(row.countryCode, country);
       }
@@ -80,7 +83,10 @@ export class PlaceNames {
       if (!biggest.has(`${row.countryCode}|${key}`)) {
         biggest.set(`${row.countryCode}|${key}`, row);
       }
-      if (key.length >= 5) country.regions.set(key, row.region);
+      if (key.length < 5) continue;
+      for (const name of [key, ...(country.countryNamed[key] ?? [])]) {
+        country.regions.set(name, row.region);
+      }
     }
     for (const country of countries.values()) {
       country.regions = new Map(
@@ -188,13 +194,18 @@ function townsIn(
   return out;
 }
 
-function regionsIn(text: string, { regions, own }: Country): string[] {
+function regionsIn(
+  text: string,
+  { regions, own, countryNamed }: Country,
+  isMeant: (region: string) => boolean,
+): string[] {
   let rest = ` ${foldPlaceName(text)} `;
   const out: string[] = [];
   for (const [key, name] of regions) {
     if (!rest.includes(` ${key} `) || own.has(key)) continue;
-    out.push(name);
     rest = rest.replaceAll(` ${key} `, ' | ');
+    if (key in countryNamed && !isMeant(name)) continue;
+    if (!out.includes(name)) out.push(name);
   }
   return out;
 }
@@ -260,18 +271,26 @@ export function placesOf(
   const inTitle = townsIn(title, country, sure);
   const inText = [...inTitle, ...townsIn(description, country, sure)];
   const sections = sectionTowns(path, country, sure);
-  const named = regionsIn(title, country);
 
   const all = ` ${foldPlaceName(`${title} ${description} ${path}`)} `;
+  const says = (name: string) => all.includes(` ${name} `);
+  const saysRegion = (region: string) => {
+    const key = foldPlaceName(region);
+    return (country.countryNamed[key] ?? [key]).some(says);
+  };
   /** Sure of the town, or its own region or district is named as well. */
   const isMeant = (town: Town) =>
     sure.has(town) ||
-    [town.region, town.district].some(
-      (area) =>
-        area &&
-        !isBareRegionCode(area) &&
-        all.includes(` ${foldPlaceName(area)} `),
-    );
+    (!!town.region &&
+      !isBareRegionCode(town.region) &&
+      saysRegion(town.region)) ||
+    (!!town.district && says(town.district));
+  const named = regionsIn(
+    title,
+    country,
+    (region) =>
+      saysRegion(region) || [...sure].some((town) => town.region === region),
+  );
 
   const found = sections.filter((town) => inText.includes(town));
   const [only] = inTitle;
