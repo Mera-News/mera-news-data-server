@@ -1002,8 +1002,46 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
 `,
 
   GetArticlesForPlace: `
-  query GetArticlesForPlace($countryCode: String!, $region: String, $city: String, $first: Int, $after: String) {
+  query GetArticlesForPlace($countryCode: String!, $region: String, $city: String!, $first: Int, $after: String) {
     articlesForPlace(countryCode: $countryCode, region: $region, city: $city, first: $first, after: $after) {
+
+      articles {
+        _id
+        title
+        title_en_internal_only
+        description
+        description_en_internal_only
+        pubDate
+        article_url
+        image_url
+        creator
+        source_uri
+        original_language_code
+        geo_tags {
+          city
+          region
+          countryCode
+        }
+        publicationSource {
+          _id
+          publication_name
+          country_code
+        }
+      }
+      levels
+      pageInfo {
+        endCursor
+        hasNextPage
+        pageSize
+      }
+
+    }
+  }
+`,
+
+  GetArticlesForRegion: `
+  query GetArticlesForRegion($countryCode: String!, $region: String!, $first: Int, $after: String) {
+    articlesForPlace(countryCode: $countryCode, region: $region, first: $first, after: $after) {
 
       articles {
         _id

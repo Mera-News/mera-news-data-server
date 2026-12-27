@@ -47,6 +47,7 @@ const EXPECTED_OPERATIONS = [
   'GetArticlesForPlace',
   'GetArticlesForPublisher',
   'GetArticlesForPublisherNoOrder',
+  'GetArticlesForRegion',
   'GetArticlesForStories',
   'GetArticlesForStoriesBylined',
   'GetArticlesForStoriesLegacy',
