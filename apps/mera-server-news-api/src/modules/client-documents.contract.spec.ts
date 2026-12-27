@@ -74,6 +74,7 @@ const EXPECTED_OPERATIONS = [
   'PublicationProfileLegacy',
   'PublicationSourcesForNewsPublisher',
   'SearchNews',
+  'SearchNewsPage',
   'SearchPublishers',
 ];
 

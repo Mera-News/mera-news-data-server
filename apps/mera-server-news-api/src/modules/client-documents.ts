@@ -1291,6 +1291,22 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
     }
   }
 `,
+  SearchNewsPage: `
+  query SearchNewsPage($query: String!, $limit: Int, $after: String) {
+    searchNewsPage(query: $query, limit: $limit, after: $after) {
+      hits {
+        _id
+        title_en
+        image_url
+        publication_name
+        country_code
+        pubDate
+        score
+      }
+      nextCursor
+    }
+  }
+`,
   NewsServerStatus: `
   query NewsServerStatus {
     newsServerStatus {

@@ -50,7 +50,7 @@ export class NewsSearchHit {
 
 @ObjectType({
   description:
-    'One page of searchNews hits. Best effort: each page ranks the same frozen 48h window again, so a hit can repeat or be missed across pages.',
+    'One page of searchNews hits, read from one ranking of the 48h window frozen at the first page.',
 })
 export class NewsSearchPage {
   @Field(() => [NewsSearchHit])
@@ -59,7 +59,7 @@ export class NewsSearchPage {
   @Field(() => String, {
     nullable: true,
     description:
-      'Passed as after, reads the next page. Null on the last page, or 2500 hits deep.',
+      'Passed as after, reads the next page. Null on the last page, or 500 hits deep.',
   })
   nextCursor?: string | null;
 }

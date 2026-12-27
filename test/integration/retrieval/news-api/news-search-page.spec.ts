@@ -104,13 +104,13 @@ describe('searchNewsPage', () => {
     );
   });
 
-  it('reads 2500 hits deep within the ANN candidate limit', async () => {
+  it('reads an empty page past the last hit', async () => {
     await seedMatches(3);
     const now = new Date();
     const after = encodeSearchCursor({
       asOf: now,
       from: new Date(now.getTime() - 48 * 3600_000),
-      offset: 2400,
+      offset: 400,
     });
     const res = await page({ limit: 100, after });
     expect(res.body.errors).toBeUndefined();
@@ -120,11 +120,11 @@ describe('searchNewsPage', () => {
     });
   });
 
-  it('answers an empty last page at 2500 deep', async () => {
+  it('answers an empty last page at 500 deep', async () => {
     await seedMatches(3);
     const now = new Date();
     const res = await page({
-      after: encodeSearchCursor({ asOf: now, from: now, offset: 2500 }),
+      after: encodeSearchCursor({ asOf: now, from: now, offset: 500 }),
     });
     expect(res.body.data!.searchNewsPage).toEqual({
       hits: [],

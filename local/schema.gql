@@ -327,13 +327,13 @@ type NewsSearchHit {
 }
 
 """
-One page of searchNews hits. Best effort: each page ranks the same frozen 48h window again, so a hit can repeat or be missed across pages.
+One page of searchNews hits, read from one ranking of the 48h window frozen at the first page.
 """
 type NewsSearchPage {
   hits: [NewsSearchHit!]!
 
   """
-  Passed as after, reads the next page. Null on the last page, or 2500 hits deep.
+  Passed as after, reads the next page. Null on the last page, or 500 hits deep.
   """
   nextCursor: String
 }
@@ -627,7 +627,7 @@ type Query {
   ): [NewsSearchHit!]!
 
   """
-  searchNews in pages. The first page freezes the 48h window into nextCursor; paging is best effort: each page ranks that window again, and a re-ranked live corpus can repeat or skip an item between pages. At most 100 hits per page and 2500 in all.
+  searchNews in pages. The first page freezes the 48h window into nextCursor and ranks it; later pages read that ranking, and an article that has expired since is left out. At most 100 hits per page and 500 in all.
   """
   searchNewsPage(
     """nextCursor of the previous page."""

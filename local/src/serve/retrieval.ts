@@ -14,7 +14,7 @@ export const SEMANTIC_WEIGHT = 0.9;
 export const MAX_SEARCH_LIMIT = 25;
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_SEARCH_PAGE_LIMIT = 100;
-export const MAX_SEARCH_DEPTH = 2500;
+export const MAX_SEARCH_DEPTH = 500;
 const OVERFETCH = 4;
 const MAX_NEAREST = 4096;
 
