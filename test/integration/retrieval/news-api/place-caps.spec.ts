@@ -2,7 +2,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { bootNewsApi, type NewsApi } from '../support/boot-news-api';
 import { hoursAgo, seedArticle, seedSource } from '../support/fixtures';
 
-const QUERY = `query($cc: String!, $region: String, $city: String!, $after: String) {
+const QUERY = `query($cc: String!, $region: String, $city: String, $after: String) {
   articlesForPlace(countryCode: $cc, region: $region, city: $city, first: 200, after: $after) {
     articles { _id } levels pageInfo { endCursor hasNextPage }
   }
@@ -20,7 +20,7 @@ describe('articlesForPlace caps', () => {
     await (api.app.get(CACHE_MANAGER) as { clear(): Promise<unknown> }).clear();
   });
 
-  it('lists at most 200 of the town and 100 of the province', async () => {
+  it('lists at most 200 of the town, 100 of the province, 200 without a town', async () => {
     const source = await seedSource(api.connection);
     const seed = async (n: number, places: string[], from: number) => {
       const ids: string[] = [];
@@ -44,21 +44,27 @@ describe('articlesForPlace caps', () => {
     );
     const province = await seed(105, ['NL|overijssel'], 2);
 
-    const ids: string[] = [];
-    const levels: string[] = [];
-    let after: any = null;
-    do {
-      const res: any = await api.gql<any>(QUERY, {
-        cc: 'NL',
-        region: 'Overijssel',
-        city: 'Deventer',
-        after,
-      });
-      const page: any = res.body.data!.articlesForPlace;
-      ids.push(...page.articles.map((a: any) => a._id));
-      levels.push(...page.levels);
-      after = page.pageInfo.endCursor;
-    } while (after);
+    const list = async (city?: string) => {
+      const ids: string[] = [];
+      const levels: string[] = [];
+      let after: any = null;
+      do {
+        const res: any = await api.gql<any>(QUERY, {
+          cc: 'NL',
+          region: 'Overijssel',
+          city,
+          after,
+        });
+        const page: any = res.body.data!.articlesForPlace;
+        ids.push(...page.articles.map((a: any) => a._id));
+        levels.push(...page.levels);
+        after = page.pageInfo.endCursor;
+      } while (after);
+      return { ids, levels };
+    };
+    const { ids, levels } = await list('Deventer');
+    // The town's copies are tagged with the province too, and are newer.
+    expect((await list()).ids).toEqual(town.slice(0, 200));
 
     expect(ids.slice(0, 200)).toEqual(town.slice(0, 200));
     expect(levels.filter((l) => l === 'CITY')).toHaveLength(200);

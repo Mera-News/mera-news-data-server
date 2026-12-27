@@ -21,7 +21,7 @@ type Page = {
   };
 };
 
-const QUERY = `query($cc: String!, $region: String, $city: String!, $first: Int, $after: String) {
+const QUERY = `query($cc: String!, $region: String, $city: String, $first: Int, $after: String) {
   articlesForPlace(countryCode: $cc, region: $region, city: $city, first: $first, after: $after) {
     articles { _id }
     levels
@@ -167,6 +167,34 @@ describe('articlesForPlace', () => {
     expect(bad.body.errors?.[0].extensions?.code).toBe('BAD_USER_INPUT');
   });
 
+  it("lists a province's stories alone when no town is asked, sharing its cache", async () => {
+    await at(1, TOWN);
+    await at(2, PROVINCE);
+    await at(49, PROVINCE);
+    const set = jest.spyOn(
+      api.app.get(CACHE_MANAGER) as { set(k: string): Promise<unknown> },
+      'set',
+    );
+    const vars = { cc: 'NL', region: 'Overijssel' };
+
+    const whole = await ask(vars);
+    expect(whole.ids).toHaveLength(2);
+    expect(whole.levels).toEqual(['REGION', 'REGION']);
+    expect((await ask({ ...vars, city: ' ' })).ids).toEqual(whole.ids);
+
+    const first = await ask({ ...vars, first: 1 });
+    const second = await ask({ ...vars, first: 1, after: first.endCursor });
+    expect([...first.ids, ...second.ids]).toEqual(whole.ids);
+    expect(second.hasNextPage).toBe(false);
+
+    await ask(DEVENTER);
+    expect(set.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'place-top:NL|overijssel',
+      'place-top:NL|overijssel|deventer',
+    ]);
+    set.mockRestore();
+  });
+
   it('shows a story once, under the town', async () => {
     const key = new Types.ObjectId();
     const town = await at(3, TOWN, { overrides: { story_key: key } });
@@ -287,6 +315,12 @@ describe('articlesForPlace', () => {
       { cc: 'NL', city: MARKER.repeat(10) },
       { cc: 'NL', city: MARKER, region: MARKER.repeat(10) },
       { cc: 'NL', city: '123' },
+      { cc: 'NL' },
+      { cc: 'NL', city: '  ' },
+      { cc: 'NL', region: '03' },
+      { cc: 'GB', region: 'England' },
+      { cc: MARKER, region: MARKER },
+      { cc: 'NL', region: MARKER.repeat(10) },
     ];
     const capture = captureLogs();
     try {

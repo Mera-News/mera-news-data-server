@@ -1002,7 +1002,7 @@ query GetArticleIdsForPersona($query: PersonaQueryInput!) {
 `,
 
   GetArticlesForPlace: `
-  query GetArticlesForPlace($countryCode: String!, $region: String, $city: String!, $first: Int, $after: String) {
+  query GetArticlesForPlace($countryCode: String!, $region: String, $city: String, $first: Int, $after: String) {
     articlesForPlace(countryCode: $countryCode, region: $region, city: $city, first: $first, after: $after) {
 
       articles {

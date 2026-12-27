@@ -587,20 +587,24 @@ export class NewsArticleService {
 
   /**
    * A town's stories of the last 48h, then its province's that the town does
-   * not already show. No wider part. The place asked for is never logged.
+   * not already show. No wider part. Without a town, the province's alone, as
+   * many as a town's own. The place asked for is never logged.
    */
   async articlesForPlace(
     {
       countryCode,
       region,
       city,
-    }: { countryCode: string; region?: string | null; city: string },
+    }: { countryCode: string; region?: string | null; city?: string | null },
     first: number = DEFAULT_PAGE_SIZE,
     after?: string,
   ): Promise<ArticlesForPlaceResponse> {
+    const country = countryCode.toUpperCase();
+    const town = city?.trim() ? city : null;
+    const province = regionKey(country, region);
     if (
       !/^[a-z]{2}$/i.test(countryCode) ||
-      notAName(city) ||
+      (town ? notAName(town) : !province) ||
       (region?.length ?? 0) > MAX_PLACE_NAME
     ) {
       throw new GraphQLError('Not a place', {
@@ -618,20 +622,18 @@ export class NewsArticleService {
     }
     const offset = cursor?.offset ?? 0;
 
-    const country = countryCode.toUpperCase();
     const scopeKeys = [GLOBAL_SCOPE_KEY, toHeadlineScopeKey(country)];
-    const province = regionKey(country, region);
-    const [town, wider] = await Promise.all([
-      this.placeStories(cityKey(country, region, city), scopeKeys),
+    const [local, wider] = await Promise.all([
+      town ? this.placeStories(cityKey(country, region, town), scopeKeys) : [],
       province ? this.placeStories(province, scopeKeys) : [],
     ]);
-    const own = town.slice(0, MAX_CITY_STORIES);
-    const seen = new Set(town.flatMap((story) => story.keys));
+    const own = local.slice(0, MAX_CITY_STORIES);
+    const seen = new Set(local.flatMap((story) => story.keys));
     const list = [
       ...own.map((story) => ({ id: story.id, level: 'CITY' as const })),
       ...wider
         .filter((story) => !story.keys.some((k) => seen.has(k)))
-        .slice(0, MAX_REGION_STORIES)
+        .slice(0, town ? MAX_REGION_STORIES : MAX_CITY_STORIES)
         .map((story) => ({ id: story.id, level: 'REGION' as const })),
     ];
 
