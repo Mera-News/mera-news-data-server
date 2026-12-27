@@ -56,8 +56,9 @@ export class NewsSearchResolver {
   @Query(() => NewsSearchPage, {
     name: 'searchNewsPage',
     description:
-      'searchNews in pages. The first page freezes the 48h window into nextCursor and ranks it; ' +
-      'later pages read that ranking, and an article that has expired since is left out. ' +
+      'searchNews in pages. The first page freezes the 48h window into nextCursor. ' +
+      'Later pages keep the first page at the top of one deeper ranking of that window, ' +
+      'and an article that has expired since is left out. ' +
       `At most ${MAX_SEARCH_PAGE_LIMIT} hits per page and ${MAX_SEARCH_DEPTH} in all.`,
   })
   async searchNewsPage(

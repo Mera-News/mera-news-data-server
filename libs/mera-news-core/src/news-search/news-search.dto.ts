@@ -50,7 +50,7 @@ export class NewsSearchHit {
 
 @ObjectType({
   description:
-    'One page of searchNews hits, read from one ranking of the 48h window frozen at the first page.',
+    'One page of searchNews hits, from the 48h window frozen at the first page.',
 })
 export class NewsSearchPage {
   @Field(() => [NewsSearchHit])

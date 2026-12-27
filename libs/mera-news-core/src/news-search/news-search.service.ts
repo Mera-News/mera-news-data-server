@@ -65,14 +65,18 @@ export const DEFAULT_SEARCH_LIMIT = 20;
 /** Hard ceiling on one `searchNewsPage` page. */
 export const MAX_SEARCH_PAGE_LIMIT = 100;
 
-/** How many hits `searchNewsPage` serves in all: the length of its ranked list. */
+/**
+ * How many hits `searchNewsPage` serves in all. Each leg of the deep ranking
+ * reads this many rows, so a list is shorter when many of them share a story.
+ */
 export const MAX_SEARCH_DEPTH = 500;
 
 /**
- * What each leg reads for that list, once per query and window. Twice the list,
- * since the score floor, unsafe links and the story collapse all drop rows.
+ * The first page reads only as deep as `searchNews`, so a leg that comes back
+ * full means there may be more. Not exactly full: unsafe links are dropped after
+ * the leg's own limit.
  */
-const LIST_LEG_LIMIT = 2 * MAX_SEARCH_DEPTH;
+const FULL_LEG_SHARE = 0.9;
 
 /** How long a ranked list is kept: the life of the publisher top lists. */
 const LIST_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -81,6 +85,15 @@ const LIST_CACHE_TTL_MS = 10 * 60 * 1000;
 const DEGRADED_LIST_CACHE_TTL_MS = 60 * 1000;
 
 const LIST_CACHE_PREFIX = 'news-search-list:k:';
+
+/** The ids of the first page, which the deep list starts with. */
+const HEAD_CACHE_PREFIX = 'news-search-head:k:';
+
+/**
+ * A secret a host passes in to key the cache hashes, used when
+ * `SEARCH_CACHE_SECRET` is unset.
+ */
+export const SEARCH_CACHE_KEY = 'SEARCH_CACHE_KEY';
 
 /** Atlas refuses a `numCandidates` above this. */
 const MAX_NUM_CANDIDATES = 10_000;
@@ -257,6 +270,11 @@ type PublicationSourceLean = {
 /** One place in a ranked list: the article and its fused score. */
 type ListEntry = [id: string, score: number];
 
+const listEntry = (match: {
+  row: Record<string, unknown>;
+  score: number;
+}): ListEntry => [String(match.row._id), match.score];
+
 /** One ranked result list entering the fusion, with its relative weight. */
 export interface RankedLeg<T> {
   readonly rows: readonly T[];
@@ -368,6 +386,8 @@ export class NewsSearchService {
   private readonly embedTimeoutMs: number;
   private readonly minScore: number;
   private readonly cacheSecret: string;
+  /** Deep lists being ranked now, so calls for one list share the work. */
+  private readonly building = new Map<string, Promise<ListEntry[]>>();
 
   constructor(
     @InjectModel(NewsArticle.name)
@@ -384,6 +404,9 @@ export class NewsSearchService {
     @Optional()
     @Inject(SEARCH_INDEX_STATE)
     private readonly indexes?: SearchIndexState | null,
+    @Optional()
+    @Inject(SEARCH_CACHE_KEY)
+    cacheKey?: string,
   ) {
     const configured = Number(
       this.configService.get<string>(
@@ -406,7 +429,8 @@ export class NewsSearchService {
     }
 
     // The cache key is a keyed hash of the query, so no cache holds the text.
-    const secret = readText(this.configService, 'SEARCH_CACHE_SECRET');
+    const secret =
+      readText(this.configService, 'SEARCH_CACHE_SECRET') || (cacheKey ?? '');
     this.cacheSecret = secret === '' ? randomBytes(32).toString('hex') : secret;
     if (secret === '') {
       this.logger.warn(
@@ -464,9 +488,11 @@ export class NewsSearchService {
 
   /**
    * One page of the same search, {@link MAX_SEARCH_DEPTH} hits deep in all. The
-   * window is frozen into the cursor and ranked once, and pages are read from
-   * that list, so no hit moves between pages. A list that has left the cache is
-   * ranked again over the same window.
+   * first page reads as deep as `searchNews`. A later page reads from one deep
+   * list, built the first time it is asked for: the first page's rows in their
+   * order, then the rest of a deep ranking, so nothing already shown moves. The
+   * window is frozen into the cursor, and whatever has left the cache is ranked
+   * again over it.
    */
   async searchNewsPage(
     query: string,
@@ -479,45 +505,109 @@ export class NewsSearchService {
     const from =
       after?.from ?? new Date(asOf.getTime() - CUTOFF_HOURS * 60 * 60 * 1000);
     const offset = after?.offset ?? 0;
-    const size = Math.min(
+    if (offset >= MAX_SEARCH_DEPTH) return { hits: [], nextCursor: null };
+    const size =
       limit == null || !Number.isFinite(limit)
         ? DEFAULT_SEARCH_LIMIT
-        : Math.max(1, Math.min(MAX_SEARCH_PAGE_LIMIT, Math.floor(limit))),
-      MAX_SEARCH_DEPTH - offset,
-    );
-    if (size <= 0) return { hits: [], nextCursor: null };
-
-    const list = await this.rankedList(normalized, { from, asOf });
-    const end = offset + size;
-    return {
-      hits: await this.hitsFor(list.slice(offset, end)),
+        : Math.max(1, Math.min(MAX_SEARCH_PAGE_LIMIT, Math.floor(limit)));
+    const window = { from, asOf };
+    const page = (hits: NewsSearchHit[], next: number | null) => ({
+      hits,
       nextCursor:
-        list.length > end
-          ? encodeSearchCursor({ asOf, from, offset: end })
-          : null,
+        next === null || next >= MAX_SEARCH_DEPTH
+          ? null
+          : encodeSearchCursor({ asOf, from, offset: next }),
+    });
+
+    if (offset === 0) {
+      const { rows, more } = await this.firstPage(normalized, window, size);
+      return page(await this.toHits(rows), more ? rows.length : null);
+    }
+    const list = await this.deepList(normalized, window, size);
+    const end = offset + size;
+    return page(
+      await this.hitsFor(list.slice(offset, end)),
+      list.length > end ? end : null,
+    );
+  }
+
+  /** The cache key of one query and window. The query is only ever hashed. */
+  private windowKey(
+    prefix: string,
+    normalized: string,
+    window: { from: Date; asOf: Date },
+  ): string {
+    return `${prefix}${this.keyedHash(
+      `${window.from.toISOString()} ${window.asOf.toISOString()} ${normalized.toLowerCase()}`,
+    )}`;
+  }
+
+  /** The first `size` hits, ranked as `searchNews` ranks them, and their ids cached. */
+  private async firstPage(
+    normalized: string,
+    window: { from: Date; asOf: Date },
+    size: number,
+  ) {
+    const { matches, full } = await this.rankedMatches(
+      normalized,
+      size * ANN_OVERFETCH,
+      window,
+    );
+    const rows = matches.slice(0, size);
+    const head = rows.map(listEntry);
+    await this.cacheManager.set(
+      this.windowKey(HEAD_CACHE_PREFIX, normalized, window),
+      head,
+      LIST_CACHE_TTL_MS,
+    );
+    return {
+      rows,
+      head,
+      more: rows.length > 0 && (full || matches.length > size),
     };
   }
 
-  /** The ranked ids of one query and window, from the cache or ranked now. */
-  private async rankedList(
+  /** The list later pages read, from the cache or built once for every caller. */
+  private async deepList(
     normalized: string,
     window: { from: Date; asOf: Date },
+    size: number,
   ): Promise<ListEntry[]> {
-    // The window is part of the hash, and the query never leaves it.
-    const key = `${LIST_CACHE_PREFIX}${this.keyedHash(
-      `${window.from.toISOString()} ${window.asOf.toISOString()} ${normalized.toLowerCase()}`,
-    )}`;
+    const key = this.windowKey(LIST_CACHE_PREFIX, normalized, window);
     const cached = await this.cacheManager.get<ListEntry[]>(key);
     if (cached) return cached;
 
+    let build = this.building.get(key);
+    if (!build) {
+      build = this.buildDeepList(key, normalized, window, size).finally(() =>
+        this.building.delete(key),
+      );
+      this.building.set(key, build);
+    }
+    return build;
+  }
+
+  private async buildDeepList(
+    key: string,
+    normalized: string,
+    window: { from: Date; asOf: Date },
+    size: number,
+  ): Promise<ListEntry[]> {
+    const head =
+      (await this.cacheManager.get<ListEntry[]>(
+        this.windowKey(HEAD_CACHE_PREFIX, normalized, window),
+      )) ?? (await this.firstPage(normalized, window, size)).head;
+    const shown = head.map(([id]) => id);
     const { matches, degraded } = await this.rankedMatches(
       normalized,
-      LIST_LEG_LIMIT,
+      MAX_SEARCH_DEPTH,
       window,
+      shown,
     );
-    const list = matches
-      .slice(0, MAX_SEARCH_DEPTH)
-      .map(({ row, score }): ListEntry => [String(row._id), score]);
+    const list = [
+      ...head,
+      ...matches.map(listEntry).filter(([id]) => !shown.includes(id)),
+    ].slice(0, MAX_SEARCH_DEPTH);
     await this.cacheManager.set(
       key,
       list,
@@ -561,14 +651,18 @@ export class NewsSearchService {
 
   /**
    * Both legs to `annLimit` rows, fused and collapsed by story, best first.
-   * `degraded` when a leg that was run failed.
+   * The articles in `first` lead the collapse, so their stories are not served
+   * again under another copy. `full` when a leg reached its limit, `degraded`
+   * when a leg that was run failed.
    */
   private async rankedMatches(
     normalized: string,
     annLimit: number,
     window: SearchWindow,
+    first: string[] = [],
   ): Promise<{
     matches: { row: ArticleRow; score: number }[];
+    full: boolean;
     degraded: boolean;
   }> {
     // A leg whose index is not ready is not run: it would answer nothing, and
@@ -643,8 +737,19 @@ export class NewsSearchService {
 
     // Collapse near-duplicates BEFORE slicing. Slicing first would hand the
     // limit to whichever story happened to be most syndicated.
+    if (first.length > 0) {
+      const place = (row: ArticleRow) => {
+        const at = first.indexOf(String(row._id));
+        return at < 0 ? first.length : at;
+      };
+      fused.sort((a, b) => place(a.row) - place(b.row));
+    }
+
     return {
       matches: await this.collapseFusedByStory(fused),
+      full: [lexicalRows, semanticRows].some(
+        (rows) => rows.length >= FULL_LEG_SHARE * annLimit,
+      ),
       degraded: lexical.status === 'rejected' || semantic.status === 'rejected',
     };
   }

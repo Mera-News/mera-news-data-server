@@ -164,6 +164,7 @@ export {
   MAX_SEARCH_PAGE_LIMIT,
   MAX_SEARCH_DEPTH,
   MAX_QUERY_LENGTH,
+  SEARCH_CACHE_KEY,
   decodeSearchCursor,
   encodeSearchCursor,
 } from './news-search/news-search.service';
