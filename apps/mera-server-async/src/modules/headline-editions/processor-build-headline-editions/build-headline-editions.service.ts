@@ -54,6 +54,12 @@ const MS_PER_HOUR = 60 * 60 * 1000;
  */
 const ID_READ_BATCH = 50_000;
 
+interface LinkRow {
+  articleId: Types.ObjectId;
+  clusterId: Types.ObjectId;
+  confidence?: number;
+}
+
 export { GLOBAL_SCOPE_KEY };
 
 export interface BuildHeadlineEditionsResult {
@@ -453,7 +459,7 @@ export class BuildHeadlineEditionsService {
   /**
    * Load the cluster-article-links for the given articles (highest-confidence
    * link kept per article) plus the metadata of every cluster those links point
-   * to.
+   * to, one cluster per story.
    */
   private async loadClusterContext(articleIds: Types.ObjectId[]): Promise<{
     linksByArticleId: Map<string, HeadlineLinkInput>;
@@ -465,35 +471,9 @@ export class BuildHeadlineEditionsService {
       return { linksByArticleId, clustersById };
     }
 
-    const links: Array<{
-      articleId: Types.ObjectId;
-      clusterId: Types.ObjectId;
-      confidence?: number;
-    }> = [];
-    for (let i = 0; i < articleIds.length; i += ID_READ_BATCH) {
-      links.push(
-        ...(await this.clusterArticleLinkModel
-          .find({ articleId: { $in: articleIds.slice(i, i + ID_READ_BATCH) } })
-          .select('clusterId articleId confidence')
-          .lean()
-          .exec()),
-      );
-    }
-
-    const clusterIds = new Set<string>();
-    for (const link of links) {
-      const articleId = link.articleId.toString();
-      const clusterId = link.clusterId.toString();
-      const confidence = link.confidence ?? 0;
-      const existing = linksByArticleId.get(articleId);
-      // Effectively one link per article per run; keep the strongest on dupes.
-      if (!existing || confidence > existing.confidence) {
-        linksByArticleId.set(articleId, { clusterId, confidence });
-      }
-      clusterIds.add(clusterId);
-    }
-
-    const allClusterIds = Array.from(clusterIds).map(
+    const links = await this.readLinks(articleIds);
+    const allClusterIds = Array.from(
+      new Set(links.map((link) => link.clusterId.toString())),
       (id) => new Types.ObjectId(id),
     );
     for (let i = 0; i < allClusterIds.length; i += ID_READ_BATCH) {
@@ -509,7 +489,108 @@ export class BuildHeadlineEditionsService {
         });
       }
     }
+    const superseded = await this.dropSupersededGenerations(clustersById);
+
+    const keep = (link: LinkRow) => {
+      const articleId = link.articleId.toString();
+      const clusterId = link.clusterId.toString();
+      if (!clustersById.has(clusterId)) return;
+      const confidence = link.confidence ?? 0;
+      const existing = linksByArticleId.get(articleId);
+      // Effectively one link per article per run; keep the strongest on dupes.
+      if (!existing || confidence > existing.confidence) {
+        linksByArticleId.set(articleId, { clusterId, confidence });
+      }
+    };
+    links.forEach(keep);
+
+    if (superseded.size > 0) {
+      // The links were read first, so the kept generation may still have been
+      // arriving: ask again for the articles left without one.
+      const stranded = links
+        .filter(
+          (link) =>
+            superseded.has(link.clusterId.toString()) &&
+            !linksByArticleId.has(link.articleId.toString()),
+        )
+        .map((link) => link.articleId);
+      (await this.readLinks(stranded)).forEach(keep);
+    }
 
     return { linksByArticleId, clustersById };
+  }
+
+  private async readLinks(articleIds: Types.ObjectId[]): Promise<LinkRow[]> {
+    const links: LinkRow[] = [];
+    for (let i = 0; i < articleIds.length; i += ID_READ_BATCH) {
+      const batch = await this.clusterArticleLinkModel
+        .find({ articleId: { $in: articleIds.slice(i, i + ID_READ_BATCH) } })
+        .select('clusterId articleId confidence')
+        .lean()
+        .exec();
+      // Not a spread push: one batch can hold more rows than a call takes.
+      for (const link of batch) links.push(link);
+    }
+    return links;
+  }
+
+  /**
+   * While the clustering job swaps generations one story has a cluster in each.
+   * Keeps one per `stableClusterId`: the newest whole one (as many links as its
+   * `clusterSize`), else the one with the most links. Removes the others from
+   * `clustersById` and returns their ids.
+   */
+  private async dropSupersededGenerations(
+    clustersById: Map<string, HeadlineClusterInput>,
+  ): Promise<Set<string>> {
+    const firstByStory = new Map<string, string>();
+    const rivalsByStory = new Map<string, string[]>();
+    for (const [id, { stableClusterId }] of clustersById) {
+      if (!stableClusterId) continue;
+      const first = firstByStory.get(stableClusterId);
+      if (first === undefined) {
+        firstByStory.set(stableClusterId, id);
+        continue;
+      }
+      const rivals = rivalsByStory.get(stableClusterId);
+      if (rivals) rivals.push(id);
+      else rivalsByStory.set(stableClusterId, [first, id]);
+    }
+
+    const rivalIds = Array.from(rivalsByStory.values())
+      .flat()
+      .map((id) => new Types.ObjectId(id));
+    const linkCounts = new Map<string, number>();
+    for (let i = 0; i < rivalIds.length; i += ID_READ_BATCH) {
+      const rows = await this.clusterArticleLinkModel.aggregate<{
+        _id: Types.ObjectId;
+        count: number;
+      }>([
+        {
+          $match: {
+            clusterId: { $in: rivalIds.slice(i, i + ID_READ_BATCH) },
+          },
+        },
+        { $group: { _id: '$clusterId', count: { $sum: 1 } } },
+      ]);
+      for (const row of rows) linkCounts.set(row._id.toString(), row.count);
+    }
+
+    const links = (id: string) => linkCounts.get(id) ?? 0;
+    const whole = (id: string) =>
+      links(id) === clustersById.get(id)!.clusterSize;
+    const superseded = new Set<string>();
+    for (const rivals of rivalsByStory.values()) {
+      // A cluster's `_id` is minted when the job writes it: larger is newer.
+      rivals.sort(
+        (a, b) =>
+          Number(whole(b)) - Number(whole(a)) ||
+          (whole(a) ? 0 : links(b) - links(a)) ||
+          (a < b ? 1 : -1),
+      );
+      for (const id of rivals.slice(1)) superseded.add(id);
+    }
+    for (const id of superseded) clustersById.delete(id);
+    return superseded;
   }
 }
