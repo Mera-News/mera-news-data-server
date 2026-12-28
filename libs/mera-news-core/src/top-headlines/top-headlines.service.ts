@@ -31,6 +31,8 @@ import {
 /** The per-entry cluster metadata the hydrate step needs (from the edition). */
 interface HeadlineEntryMeta {
   articleId: Types.ObjectId;
+  /** Shown in place of `articleId` when it still exists. */
+  favouriteArticleId?: Types.ObjectId;
   stableClusterId?: string | null;
   clusterSize?: number | null;
   publisherCount?: number | null;
@@ -208,7 +210,11 @@ export class TopHeadlinesService {
       return [];
     }
 
-    const articleIds = entries.map((e) => e.articleId);
+    const articleIds = entries.flatMap((e) =>
+      e.favouriteArticleId
+        ? [e.articleId, e.favouriteArticleId]
+        : [e.articleId],
+    );
     // Editions are built with the same exclusion, so an insecure article should
     // never be an entry — but an edition outlives the build that made it, so a
     // slot whose article was reclassified since is dropped here exactly like a
@@ -260,11 +266,16 @@ export class TopHeadlinesService {
 
     const ordered: TopHeadline[] = [];
     for (const [index, entry] of entries.entries()) {
-      const doc = byId.get(entry.articleId.toString());
-      if (!doc) {
+      const card = byId.get(entry.articleId.toString());
+      if (!card) {
         // Article TTL'd out since the edition was built — drop the slot whole.
         continue;
       }
+      // The card alone decides whether the slot exists.
+      const doc =
+        (entry.favouriteArticleId &&
+          byId.get(entry.favouriteArticleId.toString())) ||
+        card;
       const stableClusterId = entry.stableClusterId ?? null;
       const liveSize = stableClusterId
         ? (liveSizeByStableId.get(stableClusterId) ?? 0)

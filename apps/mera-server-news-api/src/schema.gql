@@ -683,6 +683,16 @@ type Query {
     The reader's language as a base language tag, such as en or hi. Each story shows the first of: its best-scored report in that language with an image, when one scores well enough; its best-scored report with an image in a language phones translate on device; its best-scored report with an image; its best-scored report. Stories shown in the reader's language come first, then the rest, each group in the usual order. Absent: the edition's own order and reports.
     """
     language: String
+
+    """
+    Names of publications the reader prefers, at most 200. A story on the page that one of them carries shows that publication's report; subscribedPublications come first, and among several it is the one relatedArticlesPage would put first for this language. Which stories show, their order and cursors do not change. Used for this answer only, never stored.
+    """
+    preferredPublications: [String!]
+
+    """
+    Names of publications the reader subscribes to, at most 200. Ranked above preferredPublications.
+    """
+    subscribedPublications: [String!]
     windowHours: Int = 24
   ): WorldHeadlinesResponse!
 }

@@ -136,6 +136,7 @@ export { WorldHeadlinesService } from './world-headlines/world-headlines.service
 export {
   parseReaderLanguage,
   parseReaderCountries,
+  parseReaderPublications,
   MAX_READER_COUNTRIES,
 } from './world-headlines/reader-language';
 export {

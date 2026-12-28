@@ -36,7 +36,11 @@ import {
   TopicArticleLink,
   TopicArticleLinkDocument,
 } from '@mera/models/models/topic-article-link.model';
-import { orderRelatedArticles, storyKeepMaxAgeMs } from '@mera/shared';
+import {
+  normPublicationName,
+  orderRelatedArticles,
+  storyKeepMaxAgeMs,
+} from '@mera/shared';
 import { isCalibratedEmbedding } from '@mera/shared/embedding-provider/embedding-config';
 import {
   distinctiveWords,
@@ -98,7 +102,11 @@ import {
   HeadlineScopeResult,
   HeadlineScope,
 } from './dto/persona-query.dto';
-import { RelatedArticlesPage } from './dto/related-articles.dto';
+import {
+  RelatedArticlesPage,
+  toGeoLanguageContext,
+} from './dto/related-articles.dto';
+import type { ReaderPublications } from '../world-headlines/reader-language';
 import {
   computeRelatedFacets,
   matchesRelatedFilters,
@@ -145,9 +153,15 @@ const cutoffFor = (strict: boolean): Date =>
     Date.now() - (strict ? storyKeepMaxAgeMs() : CUTOFF_HOURS * 60 * 60 * 1000),
   );
 // Heap backstop on how many siblings one story may order at once. Not a product
-// cap — the write side bounds cluster size nowhere, and the worst story measured
-// held 179. A cluster past this is logged, never silently trimmed.
-const MAX_RELATED_KEYS = 500;
+// cap: the write side bounds cluster size nowhere, and a syndicated story can
+// hold close to a thousand copies. A cluster past this is logged, never silently
+// trimmed.
+const MAX_RELATED_KEYS = 2000;
+// `withFavouriteCopies`: stories looked up per page, reads in parallel, and how
+// long the page waits before the slow ones keep their own card.
+const MAX_FAVOURITE_STORIES = 50;
+const FAVOURITE_CONCURRENCY = 4;
+const FAVOURITE_WAIT_MS = 800;
 // TTL for a related-keys list that is COMPLETE but EMPTY (every member TTL'd out or
 // failed the url-security filter). Short on purpose: an empty entry is the one a
 // reader notices, and a story's membership changes every clustering run.
@@ -644,6 +658,8 @@ export class ArticlesForTopicsService {
   private storyNamesUnconfiguredWarned = false;
   private readonly placeGenerations = new GenerationQueue();
   private readonly countryGenerations = new GenerationQueue();
+  // One read of a story's sort keys at a time, shared by every headline page.
+  private readonly sortKeyLoads = new Map<string, Promise<RelatedSortKey[]>>();
   // Threshold above which a topic-resolution is logged in full. Env-tunable so
   // the bar can be moved on a live service without a deploy.
   private readonly slowResolveLogMs: number;
@@ -3401,6 +3417,92 @@ export class ArticlesForTopicsService {
   }
 
   /**
+   * The entries of one headline page, each story with the copy from one of the
+   * reader's publications where there is one: a subscribed publication first,
+   * then a preferred one, in the order `relatedArticlesPage` would put them for
+   * the reader's language. Only `favouriteArticleId` is added.
+   *
+   * A story with no stable id or no such copy keeps its own card, and so does
+   * one whose read fails or takes longer than `FAVOURITE_WAIT_MS` for the page;
+   * a slow read still finishes and fills the cache. Never rejects. The names
+   * only order this answer: they are never logged, stored or cached.
+   */
+  async withFavouriteCopies<
+    T extends { articleId: Types.ObjectId; stableClusterId?: string | null },
+  >(
+    entries: T[],
+    publications: ReaderPublications | null,
+    language: string | null,
+  ): Promise<(T & { favouriteArticleId?: Types.ObjectId })[]> {
+    if (!publications) return entries;
+    const context = toGeoLanguageContext({
+      ...publications,
+      appLanguageBase: language,
+    })!;
+    const isFavourite = (key: RelatedSortKey) => {
+      const name = normPublicationName(key.publicationName);
+      return (
+        name !== null &&
+        (context.subscribedPublications!.has(name) ||
+          context.preferredPublications!.has(name))
+      );
+    };
+
+    const picks = new Map<string, string>();
+    const reads = mapConcurrent(
+      entries.slice(0, MAX_FAVOURITE_STORIES),
+      async ({ articleId, stableClusterId }) => {
+        if (!stableClusterId) return;
+        try {
+          const keys = await this.sharedSortKeys(stableClusterId, articleId);
+          const [best] = orderRelatedArticles(
+            keys.filter(isFavourite),
+            context,
+          );
+          if (best) picks.set(stableClusterId, best.id);
+        } catch {
+          // The card stays; the next request reads the story again.
+        }
+      },
+      FAVOURITE_CONCURRENCY,
+    );
+
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      reads,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, FAVOURITE_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    // A copy that another slot already shows is not shown twice.
+    const shown = new Set(entries.map((e) => e.articleId.toString()));
+    return entries.map((entry) => {
+      const id = entry.stableClusterId
+        ? picks.get(entry.stableClusterId)
+        : undefined;
+      if (!id || shown.has(id)) return entry;
+      shown.add(id);
+      return { ...entry, favouriteArticleId: new Types.ObjectId(id) };
+    });
+  }
+
+  private sharedSortKeys(
+    stableClusterId: string,
+    articleId: Types.ObjectId,
+  ): Promise<RelatedSortKey[]> {
+    let load = this.sortKeyLoads.get(stableClusterId);
+    if (!load) {
+      load = this.loadRelatedSortKeys(articleId, stableClusterId).finally(() =>
+        this.sortKeyLoads.delete(stableClusterId),
+      );
+      this.sortKeyLoads.set(stableClusterId, load);
+    }
+    return load;
+  }
+
+  /**
    * Every generation's cluster for this story, newest first.
    *
    * NOT a `findOne`, and this is the whole fix for "a top story opens with no
@@ -3548,9 +3650,8 @@ export class ArticlesForTopicsService {
 
     let siblingArticleIds = chosen.articleIds;
     if (siblingArticleIds.length > MAX_RELATED_KEYS) {
-      // Heap backstop, not a product cap. Nothing observed comes close (worst
-      // measured story: 179 siblings), but nothing bounds cluster size on the
-      // write side either. Logged rather than silent: a truncated list is
+      // Heap backstop, not a product cap: nothing bounds cluster size on the
+      // write side. Logged rather than silent: a truncated list is
       // indistinguishable from full coverage once it renders.
       this.logger.warn(
         `relatedArticlesPage: cluster ${chosen.clusterId.toString()} has ${siblingArticleIds.length} siblings, truncating to ${MAX_RELATED_KEYS}`,

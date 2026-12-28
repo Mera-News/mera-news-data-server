@@ -208,6 +208,30 @@ describe('request text in the news API logs', () => {
     expect(capture.lines.filter((l) => l.includes(MARKER))).toEqual([]);
   });
 
+  it('logs no publication name for a valid starred headlines request, a refused one or a wrong type', async () => {
+    const capture = captureLogs();
+    const doc =
+      'query($p: [String!], $s: [String!]) { worldHeadlines(countryCode: "ZZZ", preferredPublications: $p, subscribedPublications: $s) { editionBuiltAt } }';
+    try {
+      const valid = await api.gql(doc, {
+        p: [MARKER],
+        s: [`${MARKER} weekly`],
+      });
+      expect(valid.body.errors).toBeUndefined();
+      const long = await api.gql(doc, { p: [MARKER.repeat(20)] });
+      expect(long.body.errors?.[0].message).toMatch(/200/);
+      await api.gql(doc, { s: { text: MARKER } });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } finally {
+      capture.restore();
+    }
+
+    expect(
+      capture.lines.filter((l) => l.includes('"/graphql')).length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(capture.lines.filter((l) => l.includes(MARKER))).toEqual([]);
+  });
+
   it('logs no topic filter value for a valid world headlines request, a refused one or a wrong type', async () => {
     const capture = captureLogs();
     const doc =

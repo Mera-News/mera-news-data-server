@@ -213,6 +213,7 @@ export async function seedHeadlineEdition(
     | Types.ObjectId
     | {
         articleId: Types.ObjectId;
+        stableClusterId?: string;
         cards?: {
           articleId: Types.ObjectId;
           lang?: string;
@@ -229,7 +230,8 @@ export async function seedHeadlineEdition(
       ? { cards: item.cards }
       : {}),
     clusterId: null,
-    stableClusterId: null,
+    stableClusterId:
+      item instanceof Types.ObjectId ? null : (item.stableClusterId ?? null),
     clusterSize: 0,
     inScopeCount: 1,
     rank: i + 1,

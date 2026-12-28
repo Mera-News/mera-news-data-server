@@ -20,6 +20,8 @@ import {
   pickEditionEntries,
 } from '../headline-scope/headline-window';
 import { TopHeadlinesService } from '../top-headlines/top-headlines.service';
+import { ArticlesForTopicsService } from '../articles-for-topics/articles-for-topics.service';
+import type { ReaderPublications } from './reader-language';
 import { WorldHeadlinesResponse } from './world-headlines.dto';
 import { orderEditionForLanguage } from './reading-rank';
 
@@ -50,6 +52,7 @@ export class WorldHeadlinesService {
     private readonly topHeadlines: TopHeadlinesService,
     @InjectModel(UserTopic.name)
     private readonly userTopicModel: Model<UserTopicDocument>,
+    private readonly articlesForTopics: ArticlesForTopicsService,
   ) {}
 
   /** Every canonical row, read fresh: the seeded category tree, never user-derived. */
@@ -72,6 +75,7 @@ export class WorldHeadlinesService {
     canonicalTopicIds: string[] = [],
     language: string | null = null,
     countries: ReadonlySet<string> | null = null,
+    publications: ReaderPublications | null = null,
   ): Promise<WorldHeadlinesResponse> {
     const edition = await this.editionModel
       .findOne({ scopeKey: toHeadlineScopeKey(countryCode) })
@@ -163,11 +167,14 @@ export class WorldHeadlinesService {
     const ordered = orderEditionForLanguage(filtered, language, countries);
     const offset = after ? decodeCursor(after) : 0;
     const hasNextPage = offset + first < ordered.length;
+    // Order, cursor and facets are settled: only the shown copy follows the reader's publications.
+    const shown = await this.articlesForTopics.withFavouriteCopies(
+      ordered.slice(offset, offset + first),
+      publications,
+      language,
+    );
     return {
-      headlines: await this.topHeadlines.hydrate(
-        ordered.slice(offset, offset + first),
-        { offset },
-      ),
+      headlines: await this.topHeadlines.hydrate(shown, { offset }),
       facets,
       editionBuiltAt: edition.builtAt ?? null,
       unavailableReason,

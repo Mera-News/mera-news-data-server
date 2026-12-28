@@ -9,6 +9,7 @@ import {
   WorldHeadlinesService,
   parseReaderLanguage,
   parseReaderCountries,
+  parseReaderPublications,
 } from '@mera/news-core';
 import { assertOffsetCursor } from './cursor-guard';
 
@@ -82,10 +83,28 @@ export class WorldHeadlinesResolver {
         "The reader's countries as alpha-3 codes, at most 10. With a language, a report from one of these countries in the reader's language wins a near tie with another report of the same kind; language and reading score decide everything else. Absent: no country preference.",
     })
     countries?: string[],
+    @Args('preferredPublications', {
+      type: () => [String],
+      nullable: true,
+      description:
+        "Names of publications the reader prefers, at most 200. A story on the page that one of them carries shows that publication's report; subscribedPublications come first, and among several it is the one relatedArticlesPage would put first for this language. Which stories show, their order and cursors do not change. Used for this answer only, never stored.",
+    })
+    preferredPublications?: string[],
+    @Args('subscribedPublications', {
+      type: () => [String],
+      nullable: true,
+      description:
+        'Names of publications the reader subscribes to, at most 200. Ranked above preferredPublications.',
+    })
+    subscribedPublications?: string[],
   ): Promise<WorldHeadlinesResponse> {
     assertCaps(countryCode, after, canonicalTopicIds ?? []);
     const readerLanguage = parseReaderLanguage(language);
     const readerCountries = parseReaderCountries(countries);
+    const publications = parseReaderPublications(
+      preferredPublications,
+      subscribedPublications,
+    );
     const window = windowHours ?? DEFAULT_HEADLINE_VIEW_WINDOW_HOURS;
     if (!(HEADLINE_VIEW_WINDOWS_HOURS as readonly number[]).includes(window)) {
       throw new GraphQLError(
@@ -108,6 +127,7 @@ export class WorldHeadlinesResolver {
       canonicalTopicIds ?? [],
       readerLanguage,
       readerCountries,
+      publications,
     );
   }
 }
