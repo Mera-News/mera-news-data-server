@@ -107,6 +107,7 @@ import {
   toGeoLanguageContext,
 } from './dto/related-articles.dto';
 import type { ReaderPublications } from '../world-headlines/reader-language';
+import { canonicalLanguage } from '../world-headlines/reading-rank';
 import {
   computeRelatedFacets,
   matchesRelatedFilters,
@@ -3455,9 +3456,9 @@ export class ArticlesForTopicsService {
         if (!stableClusterId) return;
         try {
           const keys = await this.sharedSortKeys(stableClusterId, articleId);
-          const [best] = orderRelatedArticles(
-            keys.filter(isFavourite),
-            context,
+          const best = await this.firstReadableCopy(
+            orderRelatedArticles(keys.filter(isFavourite), context),
+            language,
           );
           if (best) picks.set(stableClusterId, best.id);
         } catch {
@@ -3486,6 +3487,34 @@ export class ArticlesForTopicsService {
       shown.add(id);
       return { ...entry, favouriteArticleId: new Types.ObjectId(id) };
     });
+  }
+
+  /**
+   * The first of `keys` whose headline the reader can read: written in their
+   * language or English (or in no known one), else carrying an English title.
+   */
+  private async firstReadableCopy(
+    keys: RelatedSortKey[],
+    language: string | null,
+  ): Promise<RelatedSortKey | undefined> {
+    const reader = canonicalLanguage(language);
+    const native = keys.findIndex((key) => {
+      const own = canonicalLanguage(key.languageCode);
+      return !own || own === 'en' || own === reader;
+    });
+    const others = native < 0 ? keys : keys.slice(0, native);
+    if (others.length === 0) return keys[native];
+    // `title_en_internal_only` is the English title a headline card is given.
+    const translated = await this.newsArticleModel
+      .find({
+        _id: { $in: others.map((key) => key.id) },
+        title_en_internal_only: { $nin: [null, ''] },
+      })
+      .select('_id')
+      .lean()
+      .exec();
+    const ids = new Set(translated.map((doc) => doc._id.toString()));
+    return others.find((key) => ids.has(key.id)) ?? keys[native];
   }
 
   private sharedSortKeys(

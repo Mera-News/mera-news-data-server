@@ -64,8 +64,14 @@ describe('world headlines: the copy from the reader’s publications', () => {
     (await page(variables)).headlines.map((h) => h.article._id);
 
   /** One article from `publication`. */
-  async function copy(publication: string, hours = 1, language = 'en') {
+  async function copy(
+    publication: string,
+    hours = 1,
+    language = 'en',
+    overrides: Record<string, unknown> = {},
+  ) {
     return seedArticle(api.connection, {
+      overrides,
       source: await seedSource(api.connection, {
         publication_name: publication,
         feed_language_code: language,
@@ -201,17 +207,32 @@ describe('world headlines: the copy from the reader’s publications', () => {
   });
 
   it('keeps the slot when a copy is gone, and drops it only with its card', async () => {
-    const { hindu, nrc } = await hinduStory();
-    expect(await shown({ p: ['nrc'] })).toEqual([nrc]);
+    const { hindu, wire } = await hinduStory();
+    expect(await shown({ p: ['example wire'] })).toEqual([wire]);
 
     // Still in the cached keys, gone from the database.
     const articles = api.connection.collection('news-article');
-    await articles.deleteOne({ _id: new Types.ObjectId(nrc) });
-    expect(await shown({ p: ['nrc'] })).toEqual([hindu]);
+    await articles.deleteOne({ _id: new Types.ObjectId(wire) });
+    expect(await shown({ p: ['example wire'] })).toEqual([hindu]);
 
     await articles.deleteOne({ _id: new Types.ObjectId(hindu) });
     expect(await shown()).toEqual([]);
     expect(await shown({ p: ['example wire'] })).toEqual([]);
+  });
+
+  it('passes over a copy the reader could not read', async () => {
+    const card = await copy('Card Paper', 4);
+    // No English title: nothing to show a reader who does not read Dutch.
+    const dutch = await copy('NRC', 1, 'nl', { title_en_internal_only: null });
+    const english = await copy('Beta', 2);
+    await edition(await story('stable-a', [card, dutch, english]));
+    const both = { s: ['nrc'], p: ['beta'] };
+
+    for (const l of [null, 'en', 'de']) {
+      expect(await shown({ ...both, l })).toEqual([String(english)]);
+      expect(await shown({ s: ['nrc'], l })).toEqual([String(card)]);
+    }
+    expect(await shown({ ...both, l: 'nl' })).toEqual([String(dutch)]);
   });
 
   it('never shows one article in two places', async () => {
@@ -220,6 +241,17 @@ describe('world headlines: the copy from the reader’s publications', () => {
     // The copy is also the card of a story of its own on the page.
     await edition(await story('stable-a', [card, fav]), fav);
     expect(await shown({ p: ['nrc'] })).toEqual([card, fav].map(String));
+  });
+
+  it('gives a copy that two stories share to the first one only', async () => {
+    const first = await copy('Card Paper', 1);
+    const second = await copy('Card Paper', 2);
+    const fav = await copy('NRC', 3);
+    await edition(
+      await story('stable-a', [first, fav]),
+      await story('stable-b', [second, fav]),
+    );
+    expect(await shown({ p: ['nrc'] })).toEqual([fav, second].map(String));
   });
 
   it('finds a copy past the five hundredth', async () => {

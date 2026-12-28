@@ -685,7 +685,7 @@ type Query {
     language: String
 
     """
-    Names of publications the reader prefers, at most 200. A story on the page that one of them carries shows that publication's report; subscribedPublications come first, and among several it is the one relatedArticlesPage would put first for this language. Which stories show, their order and cursors do not change. Used for this answer only, never stored.
+    Names of publications the reader prefers, at most 200. A story on the page that one of them carries shows that publication's report, if its headline is in the reader's language or English and no other story shows that report; subscribedPublications come first, and among several it is the one relatedArticlesPage would put first for this language. Which stories show, their order and cursors do not change. Used for this answer only, never stored.
     """
     preferredPublications: [String!]
 
