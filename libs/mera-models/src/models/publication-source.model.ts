@@ -398,24 +398,26 @@ export class PublicationSource {
   http_links_day_count?: number;
 
   // ---------------------------------------------------------------------
-  // Phonetic display name per app locale (Mongoose-only, no @Field, so
+  // Phonetic display name per app language (Mongoose-only, no @Field, so
   // schema.gql and the app codegen are untouched; the graphql query that
   // serves it declares its own output type).
   //
-  // Written ONLY by the `translate-publication-names` job in mera-server-async.
-  // `publication_name` itself is never changed by that job: it stays the key
+  // Nothing in this repo writes it: the app server that embeds it does.
+  // `publication_name` itself is never changed by them: it stays the key
   // every app-side preference, visit and suppression record is stored under.
   // ---------------------------------------------------------------------
 
   /**
-   * `publication_name` written the way a reader of each app locale would say
-   * it, in that locale's script, never translated by meaning ("Der Spiegel" is
-   * デア・シュピーゲル in ja, never "The Mirror"). Keyed by the app's 20 locale
-   * codes (`PUBLICATION_NAME_LOCALES` in
-   * `@mera/shared/translation/publication-name-i18n`). Absent means not
-   * computed yet, and a reader falls back to `publication_name`.
+   * `publication_name` written the way a reader of each app language would say
+   * it, never translated by meaning ("Der Spiegel" is デア・シュピーゲル in ja,
+   * never "The Mirror"). Keyed by language code, plus `original` for the
+   * publication's own spelling. Only entries that differ from
+   * `publication_name` are stored: a reader falls back to it.
+   *
+   * About 1 KB a row, so no query loads it unless it names it. A `$lookup` or
+   * aggregate bypasses `select: false` and must exclude it itself.
    */
-  @Prop({ type: Map, of: String })
+  @Prop({ type: Map, of: String, select: false })
   publication_name_i18n?: Map<string, string>;
 
   /**

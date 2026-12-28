@@ -217,7 +217,8 @@ export class NewsPublisherService {
         { _id: { $in: sourcePublisherIds } },
         { name: rx },
         ...(local
-          ? [{ local_names: new RegExp(escapeRegex(local), 'i') }]
+          ? // Both sides are already lower case: no `i`, which costs the scan.
+            [{ local_names: new RegExp(escapeRegex(local)) }]
           : []),
         { website_url: rx },
       ],
@@ -238,7 +239,9 @@ export class NewsPublisherService {
         tier: Math.min(
           nameMatchTier(p.name, lowerQuery),
           ...(local
-            ? (p.local_names ?? []).map((n) => nameMatchTier(n, local))
+            ? (p.local_names?.split('\n') ?? []).map((n) =>
+                nameMatchTier(n, local),
+              )
             : []),
         ),
       }))

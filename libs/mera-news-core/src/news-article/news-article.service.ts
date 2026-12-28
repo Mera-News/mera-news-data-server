@@ -38,6 +38,7 @@ import { EmbeddingSearchResponse } from './dto/embedding-search-response.dto';
 import {
   DEFAULT_PAGE_SIZE,
   HEAVY_ARTICLE_FIELDS_EXCLUSION,
+  SOURCE_NAME_MAP_EXCLUSION,
 } from '../constants';
 import {
   GLOBAL_SCOPE_KEY,
@@ -278,6 +279,7 @@ export class NewsArticleService {
           from: 'publication-source',
           localField: 'publicationSourceId',
           foreignField: '_id',
+          pipeline: [{ $project: SOURCE_NAME_MAP_EXCLUSION }],
           as: 'publicationSource',
         },
       },
@@ -566,6 +568,7 @@ export class NewsArticleService {
             from: 'publication-source',
             localField: 'publicationSourceId',
             foreignField: '_id',
+            pipeline: [{ $project: SOURCE_NAME_MAP_EXCLUSION }],
             as: 'publicationSource',
           },
         },
@@ -743,6 +746,7 @@ export class NewsArticleService {
           from: 'publication-source',
           localField: 'publicationSourceId',
           foreignField: '_id',
+          pipeline: [{ $project: SOURCE_NAME_MAP_EXCLUSION }],
           as: 'publicationSource',
         },
       },

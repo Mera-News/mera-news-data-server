@@ -100,15 +100,15 @@ describe('news API operations for the client', () => {
     it('finds a publisher by its name in its own script, and answers `name`', async () => {
       await seedPublisher(api.connection, {
         name: 'Dainik Bhaskar',
-        local_names: ['दैनिक भास्कर'].map(foldLocalName),
+        local_names: ['दैनिक भास्कर'].map(foldLocalName).join('\n'),
       });
       await seedPublisher(api.connection, {
         name: 'Radio Dabanga',
-        local_names: ['دبنقا', 'راديو دبنقا'].map(foldLocalName),
+        local_names: ['دبنقا', 'راديو دبنقا'].map(foldLocalName).join('\n'),
       });
       await seedPublisher(api.connection, {
         name: 'Vedomosti',
-        local_names: ['Ведомости'].map(foldLocalName),
+        local_names: ['Ведомости'].map(foldLocalName).join('\n'),
       });
       await seedPublisher(api.connection, { name: 'Other Paper' });
 
@@ -123,11 +123,11 @@ describe('news API operations for the client', () => {
     it('ranks on the best of all its names', async () => {
       await seedPublisher(api.connection, {
         name: 'Aaj Ka Jagran',
-        local_names: ['आज का जागरण'].map(foldLocalName),
+        local_names: ['आज का जागरण'].map(foldLocalName).join('\n'),
       });
       await seedPublisher(api.connection, {
         name: 'Zeta Jagran',
-        local_names: ['दैनिक जागरण', 'जागरण'].map(foldLocalName),
+        local_names: ['दैनिक जागरण', 'जागरण'].map(foldLocalName).join('\n'),
       });
       expect(await names('जागरण')).toEqual(['Zeta Jagran', 'Aaj Ka Jagran']);
       // Latin ranking is by `name`, as before.
@@ -137,7 +137,7 @@ describe('news API operations for the client', () => {
     it('reads a decomposed query as its composed form', async () => {
       await seedPublisher(api.connection, {
         name: 'Sueddeutsche',
-        local_names: ['Süddeutsche'].map(foldLocalName),
+        local_names: ['Süddeutsche'].map(foldLocalName).join('\n'),
       });
       expect(await names('Süddeutsche'.normalize('NFD'))).toEqual([
         'Sueddeutsche',
@@ -152,7 +152,7 @@ describe('news API operations for the client', () => {
       ])
         await seedPublisher(api.connection, {
           name,
-          local_names: [foldLocalName(written)],
+          local_names: foldLocalName(written),
         });
 
       expect(await names('न्यूज')).toEqual(['Hindi News']);
@@ -166,7 +166,7 @@ describe('news API operations for the client', () => {
     it('matches no name with a query that folds to nothing', async () => {
       await seedPublisher(api.connection, {
         name: 'Ahmad',
-        local_names: ['احمد'],
+        local_names: 'احمد',
       });
       expect(await names('\u0640\u0640')).toEqual([]);
       expect(await names('\u200C\u200C')).toEqual([]);
@@ -175,7 +175,7 @@ describe('news API operations for the client', () => {
     it('returns no local_names', async () => {
       await seedPublisher(api.connection, {
         name: 'Dainik Bhaskar',
-        local_names: ['दैनिक भास्कर'],
+        local_names: 'दैनिक भास्कर',
       });
       const { publishers } = await api.app
         .get(NewsPublisherService)

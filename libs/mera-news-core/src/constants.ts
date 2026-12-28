@@ -24,3 +24,9 @@ export const HEAVY_ARTICLE_FIELDS_EXCLUSION = {
   vector_sidecar_packed: 0,
   vector_sidecar_tm_packed: 0,
 } as const;
+
+/**
+ * For a `$lookup` of publication-source: the per-language name map is about
+ * 1 KB a row, and an aggregate bypasses its `select: false`.
+ */
+export const SOURCE_NAME_MAP_EXCLUSION = { publication_name_i18n: 0 } as const;

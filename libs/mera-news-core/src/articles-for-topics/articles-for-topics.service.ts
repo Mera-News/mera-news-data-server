@@ -3099,7 +3099,7 @@ export class ArticlesForTopicsService {
           },
         },
         { $set: { readingScore: { $first: '$publisher.readingScore' } } },
-        { $unset: 'publisher' },
+        { $unset: ['publisher', 'publication_name_i18n'] },
       ])
       .exec();
   }
