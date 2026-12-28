@@ -155,9 +155,9 @@ const cutoffFor = (strict: boolean): Date =>
   );
 // Heap backstop on how many siblings one story may order at once. Not a product
 // cap: the write side bounds cluster size nowhere, and a syndicated story can
-// hold close to a thousand copies. A cluster past this is logged, never silently
+// hold thousands of copies. A cluster past this is logged, never silently
 // trimmed.
-const MAX_RELATED_KEYS = 2000;
+const MAX_RELATED_KEYS = 5000;
 // `withFavouriteCopies`: stories looked up per page, reads in parallel, and how
 // long the page waits before the slow ones keep their own card.
 const MAX_FAVOURITE_STORIES = 50;

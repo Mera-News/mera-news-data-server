@@ -254,12 +254,12 @@ describe('world headlines: the copy from the reader’s publications', () => {
     expect(await shown({ p: ['nrc'] })).toEqual([fav, second].map(String));
   });
 
-  it('finds a copy past the five hundredth', async () => {
+  it('finds a copy past the two thousandth', async () => {
     const card = await copy('Bulk Wire', 5);
     const bulk = await seedSource(api.connection, {
       publication_name: 'Bulk Wire',
     });
-    const docs = Array.from({ length: 950 }, (_, i) => ({
+    const docs = Array.from({ length: 2300 }, (_, i) => ({
       _id: new Types.ObjectId(),
       title: `Copy ${i}`,
       article_url: `https://example.test/copies/${i}`,
@@ -273,7 +273,7 @@ describe('world headlines: the copy from the reader’s publications', () => {
     );
 
     expect(await shown({ p: ['last daily'] })).toEqual([String(last)]);
-    expect(await cache.get('relkeys:stable-big')).toHaveLength(952);
+    expect(await cache.get('relkeys:stable-big')).toHaveLength(2302);
   });
 
   /** Holds one story's cache read, which stands in for a slow database. */
