@@ -228,14 +228,10 @@ If you only want to try it, take these choices and follow the steps in order:
 | MongoDB Atlas | Stores articles, feeds and topics, and holds the two search indexes. | |
 | Redis | Holds the worker's job queues and a short-lived cache. | 6379 |
 
-The server setup does not group different articles about the same event into stories.
-`relatedArticles` and `newsClusterForArticle` answer nothing, and every headline stands alone.
-
-The data model accepts story groups written by a job of your own, though this guide does not
-cover one. Each story is a row in `news-cluster`, with its member count in `clusterSize`, a
-`stableClusterId` that stays the same from run to run for a story of two or more, and the run's
-id in `clusteringRunId`. Each member is a row in `cluster-article-link` with the story's
-`clusterId`, the article's `articleId`, a `confidence` from 0 to 1 and the same `clusteringRunId`.
+By itself the server setup does not group different articles about the same event into stories:
+`relatedArticles` and `newsClusterForArticle` answer nothing, and every headline stands alone. A
+second program does the grouping, and it is optional: see
+[Optional: group articles into stories](#optional-group-articles-into-stories) in step 13.
 
 ## 2. What you need
 
@@ -247,6 +243,7 @@ id in `clusteringRunId`. Each member is a row in `cluster-article-link` with the
 - Either a Jina API key (jina.ai), or any server that offers the OpenAI embeddings API, such as
   Ollama on your own machine.
 - Optional: a Gemini API key (Google AI Studio), if you want articles translated to English.
+- Optional: Python 3.14, if you want articles grouped into stories (step 13).
 
 ## 3. Get the code
 
@@ -646,6 +643,123 @@ Choose one way to run them, never both:
 To stop schedules a worker left behind after you switch to cron, start the worker once with
 `LOCAL_SCHEDULES=false`: it removes them.
 
+### Optional: group articles into stories
+
+[mera-news-clustering](https://github.com/Mera-News/mera-news-clustering) reads the articles of
+the last 48 hours from your database, compares their vectors, writes the groups back and exits.
+The server and this program never call each other. It is licensed under AGPL-3.0-only. Skip this
+and everything else in this guide works the same, with every article standing alone.
+
+It needs:
+
+- Python 3.14 and git.
+- The `MONGODB_URI` your server uses. It can run on any computer that reaches the database.
+- On Linux on an ARM processor, a C compiler and the Python 3.14 headers, because one of its
+  packages is compiled there.
+- No GPU. CPU and memory grow with the number of articles in the last 48 hours, which
+  `npm run status` shows (see [the figures below](#how-large-a-computer-it-needs)).
+
+The commands below read `MONGODB_URI` from your `.env` through the shell. If yours holds an `&`,
+put the whole value in double quotes in `.env` first, or the shell cuts it there.
+
+Run it once, after step 12 has embedded your articles:
+
+```bash
+git clone https://github.com/Mera-News/mera-news-clustering.git ~/mera-news-clustering
+cd ~/mera-news-clustering
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+set -a && . ~/mera-news-data-server/.env && set +a
+MIN_SIMILARITY=0.88 .venv/bin/python -m src.job_main_mongo
+cd ~/mera-news-data-server
+```
+
+`MIN_SIMILARITY` is how close an article must be to the centre of its group to stay in it. `0.88`
+is a starting point for `nomic-embed-text`; another model needs its own value (see
+[How well it groups](#how-well-it-groups)). Never leave it out: without it, the program also groups
+articles that have nothing to do with each other.
+
+The job prints one line of JSON at each stage. In the line with `run_summary`,
+`multiArticleClusters` is the number of groups of two or more articles.
+
+#### Check that it worked
+
+```bash
+node dist/apps/mera-scripts/main.js status --check clustered
+```
+
+It prints `clusters:` with a number above 0. That number counts single articles too, so read
+`multiArticleClusters` for the stories.
+
+Headlines take the groups in at the next headline build, at :20. To build them now, in the
+terminal where step 12 loaded your settings:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8080/invoke -H "x-api-key: $MERA_SERVER_ASYNC_API_KEY" -H "content-type: application/json" -d '{"queue_name": "link-all-topics-to-clusters"}'
+```
+
+Then list the headlines. A story has a `clusterSize` of 2 or more:
+
+```bash
+curl -fsS http://127.0.0.1:3002/graphql -H "content-type: application/json" -d '{"query": "{ topHeadlinesForCountry(countryCode: \"GLOBAL\", first: 10) { headlines { clusterSize article { _id title } } } }"}'
+```
+
+Put the `_id` of such a headline in place of the example. The answer lists the other articles of
+the story, and the story's `stableClusterId`, which stays the same from run to run:
+
+```bash
+curl -fsS http://127.0.0.1:3002/graphql -H "content-type: application/json" -d '{"query": "{ relatedArticles(articleId: \"000000000000000000000000\") { publication_name title_en } newsClusterForArticle(articleId: \"000000000000000000000000\") { clusterSize stableClusterId } }"}'
+```
+
+The news API keeps some answers in memory. If one has not changed, restart the news API.
+
+#### Run it every hour
+
+The worker does not run this program, whatever `LOCAL_SCHEDULES` says, so schedule it yourself.
+:10 falls between the fetch at :00 and the headline build at :20. On Linux, add this line with
+`crontab -e`:
+
+```text
+10 * * * * cd "$HOME/mera-news-clustering" && set -a && . "$HOME/mera-news-data-server/.env" && set +a && MIN_SIMILARITY=0.88 flock -n clustering.lock .venv/bin/python -m src.job_main_mongo >> clustering.log 2>&1
+```
+
+Never let two runs overlap. `flock` keeps the scheduled runs apart, but not one you start by
+hand, so start none while another is going. macOS has no `flock`: leave it out of the line there.
+
+To update the program, run `git pull` and the `pip install` line again. To stop grouping, remove
+the crontab line: the groups already written are deleted after 48 hours.
+
+#### How large a computer it needs
+
+Measured on a laptop with an Apple M1 Pro, on invented vectors of 768 dimensions, one run each.
+The memory is this program's alone, without the database:
+
+| Articles in the last 48 hours | Time of a run | Peak memory |
+|---|---|---|
+| 5,000 | 27 seconds | 250 MB |
+| 20,000 | 7 minutes 36 seconds | 511 MB |
+
+The time grows much faster than the number of articles, and real articles and another processor
+give other figures. A run that takes more than ten minutes misses the headline build at :20, so
+headlines show its groups an hour later. Far more articles than this need the program's GPU
+way, described in its README.
+
+#### How well it groups
+
+It only compares vectors, so the groups are as good as your embedding model and your
+`MIN_SIMILARITY`. In a check with 478 English articles from eight British publishers and
+`nomic-embed-text`, judged by eye, about eight in ten groups held one event at `0.88`, and about half
+did without the setting. Read some of your own groups first: raise the value while you see unrelated
+articles together, and lower it if reports of one event stay apart.
+
+A wrong group hides news: headlines show one article per group, and a pod can give the whole group
+the score of one article. If your groups look wrong, stop the program (see above).
+
+Articles in different languages group only if the model places them together, and
+`nomic-embed-text` does not: in a small test it left the French and Spanish reports of an event
+alone. Use a multilingual model or translate to English (step 7). One story can also end up split
+into several groups.
+
 ## 14. Optional: place search and topic categories
 
 Place search (`placeSearch`) reads place names you load yourself from GeoNames. Download
@@ -691,12 +805,13 @@ curl -fsS http://127.0.0.1:3002/graphql -H "content-type: application/json" -d '
 Headlines for a country, or `GLOBAL` for all:
 
 ```sh
-curl -fsS http://127.0.0.1:3002/graphql -H "content-type: application/json" -d '{"query": "{ topHeadlinesForCountry(countryCode: \"GBR\", first: 5) { headlines { clusterSize article { title_en article_url } } } }"}'
+curl -fsS http://127.0.0.1:3002/graphql -H "content-type: application/json" -d '{"query": "{ topHeadlinesForCountry(countryCode: \"GBR\", first: 5) { headlines { clusterSize article { title article_url } } } }"}'
 ```
 
-Each headline stands alone, with a `clusterSize` of 0: the server setup does not group articles
-into stories (step 1), so `relatedArticles` answers an empty list and `newsClusterForArticle` answers
-null.
+Without the optional grouping step, each headline stands alone with a `clusterSize` of 0,
+`relatedArticles` answers an empty list and `newsClusterForArticle` answers null. With
+[Optional: group articles into stories](#optional-group-articles-into-stories), a story that several
+articles report is listed once with its `clusterSize`, and those two queries answer for it.
 
 Other queries: `searchNews` for search (only with a key: open mode does not offer search), `worldHeadlines`,
 `canonicalTopics` and `newsServerStatus`. The schema is in
@@ -706,7 +821,7 @@ Other queries: `searchNews` for search (only with a key: open mode does not offe
 
 Stored in your MongoDB Atlas database, which runs on MongoDB's servers:
 - Articles, for 48 hours.
-- Story groups, if a job of your own writes them, for 48 hours.
+- Story groups, if you run the optional grouping step (step 13), for 48 hours.
 - Article fingerprints (a record of each article address already seen), for 90 days, so an
   article is not stored twice.
 - Topics callers asked about, as anonymous shared rows, for 7 days after the last request.
