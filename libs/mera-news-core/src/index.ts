@@ -139,6 +139,7 @@ export {
   parseReaderPublications,
   MAX_READER_COUNTRIES,
 } from './world-headlines/reader-language';
+export type { ReaderPublications } from './world-headlines/reader-language';
 export {
   READER_LANGUAGE_MIN_SCORE,
   readingRank,
