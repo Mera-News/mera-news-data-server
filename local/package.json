@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "The news store on one SQLite file: ingest chosen feeds, search them, serve a pod",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
     "mera-news-local": "dist/cli.mjs"

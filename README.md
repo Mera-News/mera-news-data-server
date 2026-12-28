@@ -58,21 +58,31 @@ Place names from GeoNames (https://www.geonames.org), licensed under CC BY 4.0 (
 
 The topic categories are the content categories of the Google Cloud Natural Language API (https://docs.cloud.google.com/natural-language/docs/categories), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
+The feed list in `apps/mera-scripts/seed-data/active-feeds-auto-generated.json` started from https://github.com/yavuz/news-feed-list-of-countries, whose `package.json` declares the MIT licence. That upstream part stays under the MIT licence.
+
 ## Licence
 
 Copyright Mera Labs B.V.
 
-Required Notice: Copyright Mera Labs B.V. (https://mera.news)
+This code is open source under the GNU Affero General Public License v3.0 (AGPL-3.0-only). See `LICENSE`.
 
-This code is source-available under the PolyForm Shield License 1.0.0. See `LICENSE`.
+In short: you may run it, change it, share it and sell it. If you pass it on, changed or not, you
+must offer the people who get it the source code under the same licence. If you change it and let
+people use your version over a network, you must offer them its source code too. Running an unchanged
+copy as a service does not require that. This summary is not the licence. The `LICENSE` file is.
 
-In short: you may run it, change it and build on it for any purpose, except to provide a product
-that competes with this software or with a product Mera Labs provides using it, such as Mera News.
-This summary is not the licence. The `LICENSE` file is.
+`LICENSE-EXCEPTIONS.md` adds permissions for closed platform components and Mera News Pod plugins.
 
-Mera News and Mera Protocol are trademarks. See `TRADEMARK.md`.
-For a use the licence does not allow, see `COMMERCIAL.md`.
+The licence does not cover the Mera News and Mera Protocol names and logos. See `TRADEMARK.md`.
+To use the code without sharing your own, see `COMMERCIAL.md`.
 To contribute, see `CONTRIBUTING.md`.
+
+The AI models are not part of this repository and have their own licences. The default model for
+the local news store is Jina v5 nano, CC BY-NC 4.0: free for non-commercial use only. For
+commercial use, choose e5-small (MIT) before your first fetch, see `docs/self-host.md`.
+
+Headlines and descriptions in test fixtures and evaluation data belong to their publishers and are
+not covered by this licence.
 
 ## Contributing
 
