@@ -847,6 +847,7 @@
     {
       "publication_name": "El Bilad",
       "publication_website_uri": "https://www.elbilad.net",
+      "language": "ar",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.elbilad.net/feed",
@@ -1186,6 +1187,7 @@
     {
       "publication_name": "El Khabar",
       "publication_website_uri": "https://www.elkhabar.com/",
+      "language": "ar",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.elkhabar.com/feed/",
@@ -7639,6 +7641,7 @@
     {
       "publication_name": "Solo di Pueblo",
       "publication_website_uri": "https://solodipueblo.com",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://solodipueblo.com/feed/",
@@ -7656,6 +7659,7 @@
     {
       "publication_name": "24ora",
       "publication_website_uri": "https://24ora.com",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://24ora.com/feed/",
@@ -7673,6 +7677,7 @@
     {
       "publication_name": "Noticia Cla",
       "publication_website_uri": "https://noticiacla.com",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://noticiacla.com/rss.xml",
@@ -7690,6 +7695,7 @@
     {
       "publication_name": "Mas Noticia",
       "publication_website_uri": "https://masnoticia.com",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://masnoticia.com/feed/",
@@ -11397,6 +11403,7 @@
     {
       "publication_name": "Trend",
       "publication_website_uri": "http://trend.az/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "http://en.trend.az/feeds/index.rss",
@@ -12060,6 +12067,7 @@
     {
       "publication_name": "Prothom Alo English",
       "publication_website_uri": "https://en.prothomalo.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://en.prothomalo.com/feed/",
@@ -14505,6 +14513,7 @@
     {
       "publication_name": "Pogled",
       "publication_website_uri": "https://pogled.ba",
+      "language": "bs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://pogled.ba/rss",
@@ -14557,6 +14566,7 @@
     {
       "publication_name": "Sportsport",
       "publication_website_uri": "https://sportsport.ba",
+      "language": "bs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sportsport.ba/feed",
@@ -14667,6 +14677,7 @@
     {
       "publication_name": "BH-Index",
       "publication_website_uri": "https://www.bh-index.com",
+      "language": "bs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.bh-index.com/rss",
@@ -14742,6 +14753,7 @@
     {
       "publication_name": "Zenicablog",
       "publication_website_uri": "https://www.zenicablog.com",
+      "language": "bs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.zenicablog.com/rss",
@@ -14761,6 +14773,7 @@
     {
       "publication_name": "ATV",
       "publication_website_uri": "https://atvbl.rs",
+      "language": "bs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://atvbl.rs/rss",
@@ -29723,6 +29736,7 @@
     {
       "publication_name": "The Carillon",
       "publication_website_uri": "https://www.thecarillon.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.thecarillon.com/feed",
@@ -30976,6 +30990,7 @@
     {
       "publication_name": "Castanet Kamloops",
       "publication_website_uri": "https://www.castanetkamloops.net",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.castanetkamloops.net/rss/kamloops-top-headlines.xml",
@@ -36260,6 +36275,7 @@
     {
       "publication_name": "Diario Extra",
       "publication_website_uri": "https://www.diarioextra.com",
+      "language": "es",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.diarioextra.com/feed/",
@@ -37048,6 +37064,7 @@
     {
       "publication_name": "Dnevnik.hr",
       "publication_website_uri": "http://dnevnik.hr/",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "http://rss.dnevnik.hr/index.rss",
@@ -37065,6 +37082,7 @@
     {
       "publication_name": "Index.hr",
       "publication_website_uri": "https://www.index.hr/",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.index.hr/rss",
@@ -37082,6 +37100,7 @@
     {
       "publication_name": "Jutarnji list",
       "publication_website_uri": "https://www.jutarnji.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.jutarnji.hr/feed",
@@ -37118,6 +37137,7 @@
     {
       "publication_name": "N1 Hrvatska",
       "publication_website_uri": "https://n1info.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://n1info.hr/feed",
@@ -37136,6 +37156,7 @@
     {
       "publication_name": "Net.hr",
       "publication_website_uri": "https://net.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://net.hr/feed",
@@ -37678,6 +37699,7 @@
     {
       "publication_name": "Glas Istre",
       "publication_website_uri": "https://www.glasistre.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.glasistre.hr/rss",
@@ -37714,6 +37736,7 @@
     {
       "publication_name": "Monitor",
       "publication_website_uri": "https://www.monitor.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.monitor.hr/feed/",
@@ -37805,6 +37828,7 @@
     {
       "publication_name": "Slobodna Dalmacija",
       "publication_website_uri": "https://slobodnadalmacija.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://slobodnadalmacija.hr/feed",
@@ -37859,6 +37883,7 @@
     {
       "publication_name": "Rijeka Danas",
       "publication_website_uri": "https://www.rijekadanas.com",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.rijekadanas.com/feed/",
@@ -37878,6 +37903,7 @@
     {
       "publication_name": "Zadarski List",
       "publication_website_uri": "https://zadarskilist.novilist.hr",
+      "language": "hr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://zadarskilist.novilist.hr/feed/",
@@ -38502,6 +38528,7 @@
     {
       "publication_name": "Kiko Ta Pasando",
       "publication_website_uri": "https://kikotapasando.com/",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kikotapasando.com/feed/",
@@ -38587,6 +38614,7 @@
     {
       "publication_name": "Vigilante",
       "publication_website_uri": "https://vigilantekorsou.news/",
+      "language": "pap",
       "publication_rss_feed_uris": [
         {
           "uri": "https://vigilantekorsou.news/feed/",
@@ -38832,6 +38860,7 @@
     {
       "publication_name": "Philenews Cyprus",
       "publication_website_uri": "https://en.philenews.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://en.philenews.com/category/living-in-cyprus/feed/",
@@ -42114,6 +42143,7 @@
     {
       "publication_name": "Bornholms Tidende",
       "publication_website_uri": "https://tidende.dk",
+      "language": "da",
       "publication_rss_feed_uris": [
         {
           "uri": "https://tidende.dk/rssfeed.aspx",
@@ -45258,6 +45288,7 @@
     {
       "publication_name": "Kringvarp Føroya (KVF)",
       "publication_website_uri": "https://kvf.fo/",
+      "language": "fo",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kvf.fo/rss",
@@ -51317,6 +51348,7 @@
     {
       "publication_name": "Flensborg Avis",
       "publication_website_uri": "https://www.fla.de",
+      "language": "da",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.fla.de/rss",
@@ -59339,6 +59371,7 @@
     {
       "publication_name": "News Laundry",
       "publication_website_uri": "https://www.newslaundry.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.newslaundry.com/stories.rss",
@@ -59651,6 +59684,7 @@
     {
       "publication_name": "Dainik Bhaskar",
       "publication_website_uri": "https://www.bhaskar.com/local/rajasthan/",
+      "language": "hi",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.bhaskar.com/rss-v1--category-1740.xml",
@@ -60055,6 +60089,7 @@
     {
       "publication_name": "Swarajya",
       "publication_website_uri": "https://prod-qt-images.s3.amazonaws.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://prod-qt-images.s3.amazonaws.com/production/swarajya/feed.xml",
@@ -60199,6 +60234,7 @@
     {
       "publication_name": "Asomiya Pratidin",
       "publication_website_uri": "https://www.asomiyapratidin.in",
+      "language": "as",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.asomiyapratidin.in/rss",
@@ -60310,6 +60346,7 @@
     {
       "publication_name": "The News Minute",
       "publication_website_uri": "https://www.thenewsminute.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.thenewsminute.com/feed",
@@ -60647,6 +60684,7 @@
     {
       "publication_name": "New Indian Express",
       "publication_website_uri": "https://www.newindianexpress.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.newindianexpress.com/feed/",
@@ -60720,6 +60758,7 @@
     {
       "publication_name": "Niyomiya Barta",
       "publication_website_uri": "https://niyomiyabarta.com",
+      "language": "as",
       "publication_rss_feed_uris": [
         {
           "uri": "https://niyomiyabarta.com/feed",
@@ -61017,6 +61056,7 @@
     {
       "publication_name": "NorthEast Now",
       "publication_website_uri": "https://nenow.in",
+      "language": "as",
       "publication_rss_feed_uris": [
         {
           "uri": "https://assam.nenow.in/feed",
@@ -61144,6 +61184,7 @@
     {
       "publication_name": "Aaj Tak",
       "publication_website_uri": "https://www.aajtak.in",
+      "language": "hi",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.aajtak.in/rss",
@@ -62219,6 +62260,7 @@
     {
       "publication_name": "Nitidin",
       "publication_website_uri": "https://www.nitidinepaper.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.nitidinepaper.com/rss",
@@ -63139,6 +63181,7 @@
     {
       "publication_name": "The Sentinel",
       "publication_website_uri": "https://www.sentinelassam.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.sentinelassam.com/stories.rss",
@@ -64067,6 +64110,7 @@
     {
       "publication_name": "okezone.com",
       "publication_website_uri": "http://okezone.com/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "http://sindikasi.okezone.com/index.php/rss/0/RSS2.0",
@@ -64084,6 +64128,7 @@
     {
       "publication_name": "Republika Online",
       "publication_website_uri": "https://www.republika.co.id/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.republika.co.id/rss/",
@@ -64101,6 +64146,7 @@
     {
       "publication_name": "Liputan6",
       "publication_website_uri": "https://www.liputan6.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://feed.liputan6.com/rss/news",
@@ -64119,6 +64165,7 @@
     {
       "publication_name": "CNN Indonesia",
       "publication_website_uri": "https://www.cnnindonesia.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.cnnindonesia.com/nasional/rss",
@@ -64171,6 +64218,7 @@
     {
       "publication_name": "Inilah",
       "publication_website_uri": "https://www.inilah.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.inilah.com/rss.xml",
@@ -64189,6 +64237,7 @@
     {
       "publication_name": "Jawa Pos",
       "publication_website_uri": "https://www.jawapos.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.jawapos.com/rss.xml",
@@ -64226,6 +64275,7 @@
     {
       "publication_name": "Viva.co.id",
       "publication_website_uri": "https://www.viva.co.id",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.viva.co.id/get/all",
@@ -64297,6 +64347,7 @@
     {
       "publication_name": "Media Indonesia",
       "publication_website_uri": "https://www.mediaindonesia.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.mediaindonesia.com/rss",
@@ -64314,6 +64365,7 @@
     {
       "publication_name": "CNN Indonesia",
       "publication_website_uri": "https://www.cnnindonesia.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.cnnindonesia.com/rss",
@@ -64350,6 +64402,7 @@
     {
       "publication_name": "JPNN",
       "publication_website_uri": "https://jpnn.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://jpnn.com/rss",
@@ -64366,6 +64419,7 @@
     {
       "publication_name": "Sino Indonesia",
       "publication_website_uri": "https://www.sindonews.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.sindonews.com/feed",
@@ -64384,6 +64438,7 @@
     {
       "publication_name": "Medcom",
       "publication_website_uri": "https://www.medcom.id",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.medcom.id/feed",
@@ -64416,6 +64471,7 @@
     {
       "publication_name": "Radar Lampung",
       "publication_website_uri": "https://radarlampung.co.id",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://radarlampung.co.id/feed",
@@ -64558,6 +64614,7 @@
     {
       "publication_name": "Antara News",
       "publication_website_uri": "https://www.antaranews.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.antaranews.com/feed",
@@ -64576,6 +64633,7 @@
     {
       "publication_name": "Media Indonesia",
       "publication_website_uri": "https://www.mediaindonesia.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.mediaindonesia.com/feed",
@@ -64593,6 +64651,7 @@
     {
       "publication_name": "Warta Ekonomi",
       "publication_website_uri": "https://www.wartaekonomi.co.id",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.wartaekonomi.co.id/feed",
@@ -64646,6 +64705,7 @@
     {
       "publication_name": "Detik",
       "publication_website_uri": "https://www.detik.com/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://news.detik.com/rss",
@@ -64742,6 +64802,7 @@
     {
       "publication_name": "JPNN",
       "publication_website_uri": "https://www.jpnn.com/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.jpnn.com/rss",
@@ -64777,6 +64838,7 @@
     {
       "publication_name": "Kabar Papua",
       "publication_website_uri": "https://kabarpapua.co/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kabarpapua.co/feed/",
@@ -64984,6 +65046,7 @@
     {
       "publication_name": "Fajar",
       "publication_website_uri": "https://fajar.co.id/",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://fajar.co.id/feed/",
@@ -65282,6 +65345,7 @@
     {
       "publication_name": "Dialeksis",
       "publication_website_uri": "https://www.dialeksis.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.dialeksis.com/rss",
@@ -65301,6 +65365,7 @@
     {
       "publication_name": "Medan Bisnis Daily",
       "publication_website_uri": "https://www.medanbisnisdaily.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.medanbisnisdaily.com/rss",
@@ -65356,6 +65421,7 @@
     {
       "publication_name": "Sumsel Update",
       "publication_website_uri": "https://sumselupdate.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sumselupdate.com/feed/",
@@ -65394,6 +65460,7 @@
     {
       "publication_name": "Kupas Tuntas",
       "publication_website_uri": "https://www.kupastuntas.co",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.kupastuntas.co/feed/",
@@ -65545,6 +65612,7 @@
     {
       "publication_name": "Koran Jakarta ®",
       "publication_website_uri": "https://koran-jakarta.com",
+      "language": "id",
       "publication_rss_feed_uris": [
         {
           "uri": "https://koran-jakarta.com/rss",
@@ -66107,6 +66175,7 @@
     {
       "publication_name": "Houses of the Oireachtas",
       "publication_website_uri": "https://www.oireachtas.ie",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.oireachtas.ie/en/rss/press-releases.xml",
@@ -67549,6 +67618,7 @@
     {
       "publication_name": "ANSA.it",
       "publication_website_uri": "http://ansa.it/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "http://www.ansa.it/english/english_rss.xml",
@@ -69798,6 +69868,7 @@
     {
       "publication_name": "Nishinippon Shimbun",
       "publication_website_uri": "https://www.nishinippon.co.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.nishinippon.co.jp/feed/",
@@ -69817,6 +69888,7 @@
     {
       "publication_name": "Kumano Shimbun",
       "publication_website_uri": "https://www.kumanichi.com",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.kumanichi.com/rss.xml",
@@ -69942,6 +70014,7 @@
     {
       "publication_name": "Ministry of Education, Culture, Sports, Science and Technology (MEXT)",
       "publication_website_uri": "https://www.mext.go.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.mext.go.jp/b_menu/news/index.rdf",
@@ -69959,6 +70032,7 @@
     {
       "publication_name": "Ministry of Health, Labour and Welfare (MHLW)",
       "publication_website_uri": "https://www.mhlw.go.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.mhlw.go.jp/stf/news.rdf",
@@ -70010,6 +70084,7 @@
     {
       "publication_name": "Ministry of Internal Affairs and Communications (MIC / Soumusho)",
       "publication_website_uri": "https://www.soumu.go.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.soumu.go.jp/news.rdf",
@@ -70279,6 +70354,7 @@
     {
       "publication_name": "Miyagi Prefectural Government",
       "publication_website_uri": "https://www.pref.miyagi.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.miyagi.jp/shinchaku/shinchaku.xml",
@@ -70295,6 +70371,7 @@
     {
       "publication_name": "Akita Prefectural Government",
       "publication_website_uri": "https://www.pref.akita.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.akita.lg.jp/feed/news.xml",
@@ -70377,6 +70454,7 @@
     {
       "publication_name": "Gunma Prefectural Government",
       "publication_website_uri": "https://www.pref.gunma.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.gunma.jp/rss/10/list1.xml",
@@ -70443,6 +70521,7 @@
     {
       "publication_name": "Niigata Prefectural Government",
       "publication_website_uri": "https://www.pref.niigata.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.niigata.lg.jp/rss/10/list1.xml",
@@ -70539,6 +70618,7 @@
     {
       "publication_name": "Gifu Prefectural Government",
       "publication_website_uri": "https://www.pref.gifu.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.gifu.lg.jp/rss/10/list1.xml",
@@ -70719,6 +70799,7 @@
     {
       "publication_name": "Hiroshima Prefectural Government",
       "publication_website_uri": "https://www.pref.hiroshima.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.hiroshima.lg.jp/rss/10/list1.xml",
@@ -70851,6 +70932,7 @@
     {
       "publication_name": "Oita Prefectural Government",
       "publication_website_uri": "https://www.pref.oita.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.oita.jp/rss/10/list1.xml",
@@ -70899,6 +70981,7 @@
     {
       "publication_name": "Okinawa Prefectural Government",
       "publication_website_uri": "https://www.pref.okinawa.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pref.okinawa.lg.jp/news.rss",
@@ -70917,6 +71000,7 @@
     {
       "publication_name": "City of Osaka",
       "publication_website_uri": "https://www.city.osaka.lg.jp",
+      "language": "ja",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.city.osaka.lg.jp/main/rss/rss.xml",
@@ -71175,6 +71259,7 @@
     {
       "publication_name": "Nikkei Asia",
       "publication_website_uri": "https://asia.nikkei.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://asia.nikkei.com/rss/feed/nar",
@@ -77524,6 +77609,7 @@
     {
       "publication_name": "BH Berita Harian",
       "publication_website_uri": "http://www.bharian.com.my/",
+      "language": "ms",
       "publication_rss_feed_uris": [
         {
           "uri": "http://www.bharian.com.my/terkini.xml",
@@ -77824,6 +77910,7 @@
     {
       "publication_name": "Sangu",
       "publication_website_uri": "https://sangu.mv",
+      "language": "dv",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sangu.mv/feed",
@@ -77842,6 +77929,7 @@
     {
       "publication_name": "The Press",
       "publication_website_uri": "https://thepress.mv",
+      "language": "dv",
       "publication_rss_feed_uris": [
         {
           "uri": "https://thepress.mv/rss",
@@ -77860,6 +77948,7 @@
     {
       "publication_name": "Dhauru",
       "publication_website_uri": "https://dhauru.com",
+      "language": "dv",
       "publication_rss_feed_uris": [
         {
           "uri": "https://dhauru.com/feed",
@@ -79135,6 +79224,7 @@
     {
       "publication_name": "Excelsior",
       "publication_website_uri": "https://www.excelsior.com.mx",
+      "language": "es",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.excelsior.com.mx/rss",
@@ -82317,6 +82407,7 @@
     {
       "publication_name": "Monaco Life",
       "publication_website_uri": "https://monacolife.net/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://monacolife.net/feed/",
@@ -84576,6 +84667,7 @@
     {
       "publication_name": "Hamro Khel Kud",
       "publication_website_uri": "https://www.hamrokhelkud.com",
+      "language": "ne",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.hamrokhelkud.com/feed",
@@ -84648,6 +84740,7 @@
     {
       "publication_name": "Nepal Press",
       "publication_website_uri": "https://www.nepalpress.com",
+      "language": "ne",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.nepalpress.com/feed/",
@@ -84822,6 +84915,7 @@
     {
       "publication_name": "Gorkhapatra",
       "publication_website_uri": "https://www.gorkhapatraonline.com",
+      "language": "ne",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.gorkhapatraonline.com/rss",
@@ -84866,6 +84960,7 @@
     {
       "publication_name": "Adarshi Samaj",
       "publication_website_uri": "https://www.eadarsha.com",
+      "language": "ne",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.eadarsha.com/feed/",
@@ -87678,6 +87773,7 @@
     {
       "publication_name": "Stuff",
       "publication_website_uri": "https://www.stuff.co.nz/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.stuff.co.nz/rss",
@@ -87751,6 +87847,7 @@
     {
       "publication_name": "The Post",
       "publication_website_uri": "https://www.thepost.co.nz/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.thepost.co.nz/rss",
@@ -90570,6 +90667,7 @@
     {
       "publication_name": "Pulse Nigeria",
       "publication_website_uri": "https://www.pulse.ng",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.pulse.ng/rss-articles.xml",
@@ -91605,6 +91703,7 @@
     {
       "publication_name": "Avvir",
       "publication_website_uri": "https://www.avvir.no",
+      "language": "se",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.avvir.no/feed/",
@@ -92509,6 +92608,7 @@
     {
       "publication_name": "Romsdals Budstikke",
       "publication_website_uri": "https://www.rbnett.no",
+      "language": "no",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.rbnett.no/rss",
@@ -93767,6 +93867,7 @@
     {
       "publication_name": "Associated Press of Pakistan (Saraiki)",
       "publication_website_uri": "https://saraiki.app.com.pk/saraiki/",
+      "language": "ur",
       "publication_rss_feed_uris": [
         {
           "uri": "https://saraiki.app.com.pk/saraiki/feed/",
@@ -96130,6 +96231,7 @@
     {
       "publication_name": "Bombo Radyo Cebu",
       "publication_website_uri": "https://cebu.bomboradyo.com/",
+      "language": "fil",
       "publication_rss_feed_uris": [
         {
           "uri": "https://cebu.bomboradyo.com/feed/",
@@ -96164,6 +96266,7 @@
     {
       "publication_name": "Bombo Radyo General Santos",
       "publication_website_uri": "https://gensan.bomboradyo.com/",
+      "language": "fil",
       "publication_rss_feed_uris": [
         {
           "uri": "https://gensan.bomboradyo.com/feed/",
@@ -96180,6 +96283,7 @@
     {
       "publication_name": "Bombo Radyo Butuan",
       "publication_website_uri": "https://butuan.bomboradyo.com/",
+      "language": "fil",
       "publication_rss_feed_uris": [
         {
           "uri": "https://butuan.bomboradyo.com/feed/",
@@ -96314,6 +96418,7 @@
     {
       "publication_name": "Bombo Radyo Laoag",
       "publication_website_uri": "https://laoag.bomboradyo.com/",
+      "language": "ilo",
       "publication_rss_feed_uris": [
         {
           "uri": "https://laoag.bomboradyo.com/feed",
@@ -96332,6 +96437,7 @@
     {
       "publication_name": "Bombo Radyo Vigan",
       "publication_website_uri": "https://vigan.bomboradyo.com/",
+      "language": "ilo",
       "publication_rss_feed_uris": [
         {
           "uri": "https://vigan.bomboradyo.com/feed",
@@ -96765,6 +96871,7 @@
     {
       "publication_name": "Punto Central Luzon",
       "publication_website_uri": "https://punto.com.ph",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://punto.com.ph/feed/",
@@ -98240,6 +98347,7 @@
     {
       "publication_name": "Nasz Dziennik",
       "publication_website_uri": "https://naszdziennik.pl",
+      "language": "pl",
       "publication_rss_feed_uris": [
         {
           "uri": "https://naszdziennik.pl/rss.xml",
@@ -98842,6 +98950,7 @@
     {
       "publication_name": "A Bola",
       "publication_website_uri": "https://www.abola.pt",
+      "language": "pt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.abola.pt/rss-articles.xml",
@@ -102313,6 +102422,7 @@
     {
       "publication_name": "Ватаным Татарстан (Vatanym Tatarstan)",
       "publication_website_uri": "https://vatantat.ru/",
+      "language": "tt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://vatantat.ru/rss/news.rss",
@@ -102332,6 +102442,7 @@
     {
       "publication_name": "Шәһри Казан (Shahri Kazan)",
       "publication_website_uri": "https://shahrikazan.ru/",
+      "language": "tt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://shahrikazan.ru/rss/news.rss",
@@ -102370,6 +102481,7 @@
     {
       "publication_name": "Казан утлары (Kazan utlary)",
       "publication_website_uri": "https://kazanutlary.ru/",
+      "language": "tt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kazanutlary.ru/rss/news.rss",
@@ -102389,6 +102501,7 @@
     {
       "publication_name": "Сөембикә (Söembikä)",
       "publication_website_uri": "https://syuyumbike.ru/",
+      "language": "tt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://syuyumbike.ru/rss/news.rss",
@@ -102425,6 +102538,7 @@
     {
       "publication_name": "Саха сирэ (Sakha Sire)",
       "publication_website_uri": "https://sakha-sire.ru",
+      "language": "sah",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sakha-sire.ru/feed/",
@@ -102461,6 +102575,7 @@
     {
       "publication_name": "Киин куорат (Kiin Kuorat)",
       "publication_website_uri": "https://kiinkuorat.ru",
+      "language": "sah",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kiinkuorat.ru/feed/rss",
@@ -102499,6 +102614,7 @@
     {
       "publication_name": "СИА — Сахалыы сонуннар (YSIA Sakha)",
       "publication_website_uri": "https://sakha.ysia.ru",
+      "language": "sah",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sakha.ysia.ru/feed/",
@@ -104444,6 +104560,7 @@
     {
       "publication_name": "Umuseke",
       "publication_website_uri": "https://umuseke.rw",
+      "language": "rw",
       "publication_rss_feed_uris": [
         {
           "uri": "https://umuseke.rw/feed/",
@@ -104480,6 +104597,7 @@
     {
       "publication_name": "Umuryango",
       "publication_website_uri": "https://umuryango.rw",
+      "language": "rw",
       "publication_rss_feed_uris": [
         {
           "uri": "https://umuryango.rw/spip.php?page=backend",
@@ -104516,6 +104634,7 @@
     {
       "publication_name": "Kigali Today",
       "publication_website_uri": "https://kigalitoday.com",
+      "language": "rw",
       "publication_rss_feed_uris": [
         {
           "uri": "https://kigalitoday.com/spip.php?page=backend",
@@ -104532,6 +104651,7 @@
     {
       "publication_name": "Imvaho Nshya",
       "publication_website_uri": "https://imvahonshya.co.rw",
+      "language": "rw",
       "publication_rss_feed_uris": [
         {
           "uri": "https://imvahonshya.co.rw/feed/",
@@ -105692,6 +105812,7 @@
     {
       "publication_name": "Blic",
       "publication_website_uri": "http://blic.rs/",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "http://www.blic.rs/rss/danasnje-vesti",
@@ -105709,6 +105830,7 @@
     {
       "publication_name": "Kurir",
       "publication_website_uri": "http://kurir-info.rs/",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "http://www.kurir-info.rs/rss/zabava/",
@@ -105726,6 +105848,7 @@
     {
       "publication_name": "Novosti",
       "publication_website_uri": "http://novosti.rs/",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "http://www.novosti.rs/rss/rss-vesti",
@@ -105811,6 +105934,7 @@
     {
       "publication_name": "Espreso",
       "publication_website_uri": "https://www.espreso.co.rs/",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.espreso.co.rs/rss",
@@ -106228,6 +106352,7 @@
     {
       "publication_name": "NIN",
       "publication_website_uri": "https://www.nin.rs",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.nin.rs/rss/najnovije",
@@ -106317,6 +106442,7 @@
     {
       "publication_name": "Mondo",
       "publication_website_uri": "https://mondo.rs",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://mondo.rs/rss/629/Naslovna",
@@ -106351,6 +106477,7 @@
     {
       "publication_name": "RTV Belle Amie",
       "publication_website_uri": "http://belami.rs",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://belami.rs/feed/",
@@ -106422,6 +106549,7 @@
     {
       "publication_name": "Radio Sto Plus",
       "publication_website_uri": "https://www.radiostoplus.com",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.radiostoplus.com/feed/",
@@ -106458,6 +106586,7 @@
     {
       "publication_name": "Regionalna RTV Novi Pazar",
       "publication_website_uri": "https://rtvnp.rs",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://rtvnp.rs/feed",
@@ -106476,6 +106605,7 @@
     {
       "publication_name": "Sremska TV",
       "publication_website_uri": "https://sremska.tv",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://sremska.tv/feed/",
@@ -106494,6 +106624,7 @@
     {
       "publication_name": "Sportska Centrala",
       "publication_website_uri": "https://www.sportskacentrala.com",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.sportskacentrala.com/feed/",
@@ -106546,6 +106677,7 @@
     {
       "publication_name": "Studio B",
       "publication_website_uri": "https://studiob.rs",
+      "language": "sr",
       "publication_rss_feed_uris": [
         {
           "uri": "https://studiob.rs/feed/",
@@ -106584,6 +106716,7 @@
     {
       "publication_name": "Seychelles Broadcasting Corporation (SBC)",
       "publication_website_uri": "https://www.sbc.sc",
+      "language": "crs",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.sbc.sc/feed/",
@@ -107726,6 +107859,7 @@
     {
       "publication_name": ".týždeň",
       "publication_website_uri": "https://www.tyzden.sk",
+      "language": "sk",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.tyzden.sk/feed",
@@ -110201,6 +110335,7 @@
     {
       "publication_name": "Chosun Ilbo",
       "publication_website_uri": "https://www.chosun.com",
+      "language": "ko",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.chosun.com/arc/outboundfeeds/rss/?outputType=xml",
@@ -112339,6 +112474,7 @@
     {
       "publication_name": "Govern de les Illes Balears",
       "publication_website_uri": "https://www.caib.es",
+      "language": "ca",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.caib.es/pidip2front/pidipRSS?opcio=getRSS&grup=salaDePremsa&lang=es",
@@ -113494,6 +113630,7 @@
     {
       "publication_name": "El Ideal Gallego",
       "publication_website_uri": "https://www.elidealgallego.com",
+      "language": "gl",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.elidealgallego.com/rss",
@@ -119733,6 +119870,7 @@
     {
       "publication_name": "ETtoday News Cloud (東森新聞雲)",
       "publication_website_uri": "https://ettoday.net",
+      "language": "zh",
       "publication_rss_feed_uris": [
         {
           "uri": "https://feeds.feedburner.com/ettoday/realtime",
@@ -119785,6 +119923,7 @@
     {
       "publication_name": "Taipei Times",
       "publication_website_uri": "https://taipeitimes.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.taipeitimes.com/xml/index.rss",
@@ -121376,6 +121515,7 @@
     {
       "publication_name": "Suara Timor Lorosae (STL)",
       "publication_website_uri": "https://stltimorleste.com/",
+      "language": "tet",
       "publication_rss_feed_uris": [
         {
           "uri": "https://stltimorleste.com/feed/",
@@ -121394,6 +121534,7 @@
     {
       "publication_name": "The Dili Weekly",
       "publication_website_uri": "https://thediliweekly.com/",
+      "language": "tet",
       "publication_rss_feed_uris": [
         {
           "uri": "https://thediliweekly.com/feed/",
@@ -121989,6 +122130,7 @@
     {
       "publication_name": "جريدة الشروق التونسية (Al Chourouk)",
       "publication_website_uri": "https://www.alchourouk.com",
+      "language": "ar",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.alchourouk.com/rss",
@@ -123410,6 +123552,7 @@
     {
       "publication_name": "Atavatan Türkmenistan",
       "publication_website_uri": "https://atavatan-turkmenistan.com",
+      "language": "tk",
       "publication_rss_feed_uris": [
         {
           "uri": "https://atavatan-turkmenistan.com/feed/",
@@ -131291,6 +131434,7 @@
     {
       "publication_name": "Newsday",
       "publication_website_uri": "https://www.newsday.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.newsday.com/api/rss/recent",
@@ -132073,6 +132217,7 @@
     {
       "publication_name": "Tampa Bay Times",
       "publication_website_uri": "https://www.tampabay.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.tampabay.com/arc/outboundfeeds/rss/?outputType=xml",
@@ -142177,6 +142322,7 @@
     {
       "publication_name": "Tampa Bay Newspapers INC",
       "publication_website_uri": "https://www.tampabaybeacons.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.tampabaybeacons.com/arc/outboundfeeds/rss/?outputType=xml",
@@ -148266,6 +148412,7 @@
     {
       "publication_name": "Athol Daily News",
       "publication_website_uri": "https://atholdailynews.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://atholdailynews.com/feed/",
@@ -148805,6 +148952,7 @@
     {
       "publication_name": "Portuguese Times",
       "publication_website_uri": "https://portuguesetimes.com",
+      "language": "pt",
       "publication_rss_feed_uris": [
         {
           "uri": "https://portuguesetimes.com/feed/",
@@ -153895,6 +154043,7 @@
     {
       "publication_name": "Concord Monitor",
       "publication_website_uri": "https://www.concordmonitor.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.concordmonitor.com/feed/",
@@ -153913,6 +154062,7 @@
     {
       "publication_name": "Monadnock Ledger Transcript",
       "publication_website_uri": "https://ledgertranscript.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://ledgertranscript.com/feed/",
@@ -153949,6 +154099,7 @@
     {
       "publication_name": "Valley News",
       "publication_website_uri": "https://vnews.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://vnews.com/feed/",
@@ -155389,6 +155540,7 @@
     {
       "publication_name": "Olean Times Herald",
       "publication_website_uri": "https://www.oleantimesherald.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.oleantimesherald.com/feed/",
@@ -155649,6 +155801,7 @@
     {
       "publication_name": "Salamanca Press",
       "publication_website_uri": "https://www.salamancapress.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.salamancapress.com/feed/",
@@ -159826,6 +159979,7 @@
     {
       "publication_name": "The Bradford Era",
       "publication_website_uri": "https://www.bradfordera.com",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.bradfordera.com/feed/",
@@ -168467,6 +168621,7 @@
     {
       "publication_name": "UzA (National News Agency of Uzbekistan)",
       "publication_website_uri": "https://uza.uz",
+      "language": "uz",
       "publication_rss_feed_uris": [
         {
           "uri": "https://uza.uz/uz/rss",
@@ -168485,6 +168640,7 @@
     {
       "publication_name": "Zamin.uz",
       "publication_website_uri": "https://zamin.uz",
+      "language": "uz",
       "publication_rss_feed_uris": [
         {
           "uri": "https://zamin.uz/rss",
@@ -171769,6 +171925,7 @@
     {
       "publication_name": "Investing.com",
       "publication_website_uri": "https://www.investing.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.investing.com/rss/news.rss",
@@ -173326,6 +173483,7 @@
     {
       "publication_name": "Product Hunt",
       "publication_website_uri": "https://www.producthunt.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.producthunt.com/feed",
@@ -173381,6 +173539,7 @@
     {
       "publication_name": "CNET News",
       "publication_website_uri": "https://www.cnet.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://www.cnet.com/rss/news/",
@@ -173417,6 +173576,7 @@
     {
       "publication_name": "Hacker News",
       "publication_website_uri": "https://news.ycombinator.com/",
+      "language": "en",
       "publication_rss_feed_uris": [
         {
           "uri": "https://news.ycombinator.com/rss",
