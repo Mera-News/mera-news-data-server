@@ -14,6 +14,12 @@ export class NewsPublisher {
   @Prop({ required: true })
   name!: string;
 
+  // The publication's names in its own script (readers write one in more than
+  // one way), folded by `foldLocalName`, matched by searchPublishers and never
+  // answered. Persistence-only, and no index: that search is a scan.
+  @Prop({ type: [String], default: undefined })
+  local_names?: string[];
+
   @Field({ nullable: true })
   @Prop()
   website_url?: string;

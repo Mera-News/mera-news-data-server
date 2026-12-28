@@ -15,6 +15,7 @@ import {
   PublisherNameCursor,
   buildPublisherNameCursorFilter,
 } from '@mera/shared';
+import { foldLocalName } from '@mera/shared/search-name/fold-local-name';
 import { NewsPublishersResponse } from './dto/news-publishers-response.dto';
 import { PublicationSourcesForPublisherResponse } from './dto/news-publishers-response.dto';
 import {
@@ -128,8 +129,9 @@ export class NewsPublisherService {
   }
 
   /**
-   * Find a publisher by name OR website — across all countries — so the app
-   * can answer "does this publication exist, and which country is it in"
+   * Find a publisher by name (or an own-script one in `local_names`) OR
+   * website, across all countries, so the app can answer "does this
+   * publication exist, and which country is it in"
    * (e.g. typing "Times of India"). Publisher-keyed: a hit that matched via
    * one of its `PublicationSource`s is folded into the SAME row as a hit
    * that matched on the publisher's own name/website, never a second row.
@@ -150,8 +152,8 @@ export class NewsPublisherService {
    *      matching for a proper-noun lookup like "Times of India".
    *
    * Ordering is in process, because a tier is not indexable: every match
-   * loads as `{_id, name}` only, then just the page is hydrated. A short
-   * query can match a quarter of both collections, on every keystroke.
+   * loads as `{_id, name, local_names}` only, then just the page is hydrated.
+   * A short query can match a quarter of both collections, on every keystroke.
    */
   async searchPublishers(
     query: string,
@@ -159,7 +161,8 @@ export class NewsPublisherService {
     after?: string,
     opts?: { maxTimeMS?: number },
   ): Promise<SearchPublishersResponse> {
-    const trimmed = (query ?? '').trim();
+    // NFC, so a decomposed query still meets a composed name.
+    const trimmed = (query ?? '').normalize('NFC').trim();
     if (trimmed.length < SEARCH_MIN_QUERY_LENGTH) {
       // Guard, not a silent empty page: a 1-char query would match nearly
       // everything, so this is a malformed request, not "no results yet".
@@ -177,6 +180,10 @@ export class NewsPublisherService {
     // Both scans are unindexed, so a caller that exposes this to strangers can bound them.
     const scanOptions = opts?.maxTimeMS ? { maxTimeMS: opts.maxTimeMS } : {};
     const rx = new RegExp(escapeRegex(trimmed), 'i');
+    // Folded as `local_names` is stored. A query that folds away to nothing
+    // would match every name, so the length is checked again.
+    const folded = foldLocalName(trimmed);
+    const local = folded.length >= SEARCH_MIN_QUERY_LENGTH ? folded : undefined;
 
     // Source-side match: publications whose name or URL contains the query.
     const sourceMatch = {
@@ -209,6 +216,9 @@ export class NewsPublisherService {
       $or: [
         { _id: { $in: sourcePublisherIds } },
         { name: rx },
+        ...(local
+          ? [{ local_names: new RegExp(escapeRegex(local), 'i') }]
+          : []),
         { website_url: rx },
       ],
     };
@@ -217,7 +227,7 @@ export class NewsPublisherService {
     const matches = await this.newsPublisherModel
       .find(matchQuery)
       .setOptions(scanOptions)
-      .select('name')
+      .select('name local_names')
       .lean()
       .exec();
     const ordered = matches
@@ -225,7 +235,12 @@ export class NewsPublisherService {
         _id: p._id,
         id: p._id.toString(),
         name: p.name,
-        tier: nameMatchTier(p.name, lowerQuery),
+        tier: Math.min(
+          nameMatchTier(p.name, lowerQuery),
+          ...(local
+            ? (p.local_names ?? []).map((n) => nameMatchTier(n, local))
+            : []),
+        ),
       }))
       .sort(
         (a, b) =>

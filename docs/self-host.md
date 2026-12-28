@@ -771,6 +771,10 @@ first, and run:
 npm run seed-places -- --file cities15000.txt --admin1-file admin1CodesASCII.txt
 ```
 
+To find places by their names in other languages too (भोपाल, 東京, Moskau), also download
+`alternateNamesV2.zip` from the same folder, unzip it, and add
+`--alternate-names-file alternateNamesV2.txt` to the command.
+
 Place names from GeoNames (https://www.geonames.org), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/).
 

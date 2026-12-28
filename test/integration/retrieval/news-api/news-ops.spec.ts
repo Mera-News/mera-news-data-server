@@ -1,5 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { getIntrospectionQuery } from 'graphql';
+import { NewsPublisherService } from '@mera/news-core';
+import { foldLocalName } from '@mera/shared/search-name/fold-local-name';
 import { CLIENT_DOCUMENTS } from '../../../../apps/mera-server-news-api/src/modules/client-documents';
 import { bootNewsApi, type NewsApi } from '../support/boot-news-api';
 import {
@@ -88,6 +90,98 @@ describe('news API operations for the client', () => {
       expect(
         res.body.data!.searchPublishers.publishers.map((p) => p.name),
       ).toEqual(['Zephyr Gazette']);
+    });
+
+    const names = async (query: string) =>
+      (await search({ query })).body.data!.searchPublishers.publishers.map(
+        (p) => p.name,
+      );
+
+    it('finds a publisher by its name in its own script, and answers `name`', async () => {
+      await seedPublisher(api.connection, {
+        name: 'Dainik Bhaskar',
+        local_names: ['दैनिक भास्कर'].map(foldLocalName),
+      });
+      await seedPublisher(api.connection, {
+        name: 'Radio Dabanga',
+        local_names: ['دبنقا', 'راديو دبنقا'].map(foldLocalName),
+      });
+      await seedPublisher(api.connection, {
+        name: 'Vedomosti',
+        local_names: ['Ведомости'].map(foldLocalName),
+      });
+      await seedPublisher(api.connection, { name: 'Other Paper' });
+
+      expect(await names('दैनिक भास्कर')).toEqual(['Dainik Bhaskar']);
+      expect(await names('भास्कर')).toEqual(['Dainik Bhaskar']);
+      expect(await names('ведомости')).toEqual(['Vedomosti']);
+      expect(await names('دبنقا')).toEqual(['Radio Dabanga']);
+      expect(await names('راديو دبنقا')).toEqual(['Radio Dabanga']);
+      expect(await names('dainik')).toEqual(['Dainik Bhaskar']);
+    });
+
+    it('ranks on the best of all its names', async () => {
+      await seedPublisher(api.connection, {
+        name: 'Aaj Ka Jagran',
+        local_names: ['आज का जागरण'].map(foldLocalName),
+      });
+      await seedPublisher(api.connection, {
+        name: 'Zeta Jagran',
+        local_names: ['दैनिक जागरण', 'जागरण'].map(foldLocalName),
+      });
+      expect(await names('जागरण')).toEqual(['Zeta Jagran', 'Aaj Ka Jagran']);
+      // Latin ranking is by `name`, as before.
+      expect(await names('jagran')).toEqual(['Aaj Ka Jagran', 'Zeta Jagran']);
+    });
+
+    it('reads a decomposed query as its composed form', async () => {
+      await seedPublisher(api.connection, {
+        name: 'Sueddeutsche',
+        local_names: ['Süddeutsche'].map(foldLocalName),
+      });
+      expect(await names('Süddeutsche'.normalize('NFD'))).toEqual([
+        'Sueddeutsche',
+      ]);
+    });
+
+    it('forgives the spellings readers mix up', async () => {
+      for (const [name, written] of [
+        ['Hindi News', 'न्यूज़'],
+        ['Ahmad', 'أحمد'],
+        ['NYT Japan', 'ニューヨーク・タイムズ'],
+      ])
+        await seedPublisher(api.connection, {
+          name,
+          local_names: [foldLocalName(written)],
+        });
+
+      expect(await names('न्यूज')).toEqual(['Hindi News']);
+      expect(await names('न्यूज़')).toEqual(['Hindi News']);
+      expect(await names('احمد')).toEqual(['Ahmad']);
+      expect(await names('أحمد')).toEqual(['Ahmad']);
+      expect(await names('ニューヨークタイムズ')).toEqual(['NYT Japan']);
+      expect(await names('ニューヨーク・タイムズ')).toEqual(['NYT Japan']);
+    });
+
+    it('matches no name with a query that folds to nothing', async () => {
+      await seedPublisher(api.connection, {
+        name: 'Ahmad',
+        local_names: ['احمد'],
+      });
+      expect(await names('\u0640\u0640')).toEqual([]);
+      expect(await names('\u200C\u200C')).toEqual([]);
+    });
+
+    it('returns no local_names', async () => {
+      await seedPublisher(api.connection, {
+        name: 'Dainik Bhaskar',
+        local_names: ['दैनिक भास्कर'],
+      });
+      const { publishers } = await api.app
+        .get(NewsPublisherService)
+        .searchPublishers('भास्कर');
+      expect(publishers[0].name).toBe('Dainik Bhaskar');
+      expect(publishers[0]).not.toHaveProperty('local_names');
     });
 
     it('refuses a query of 65 characters and names the limit without echoing it', async () => {

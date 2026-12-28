@@ -1,0 +1,15 @@
+1	9100001	hi	भोपाल						
+2	9100001	en	Bhopal						
+3	9100002	hi	नई दिल्ली						
+4	9100003	ja	東京						
+5	9100003	ja	江戸				1		
+6	9100003	am	ቶኪዮ						
+7	9100003	link	https://example.test/tokyo						
+8	9100003		Tokio-untagged						
+9	9100004	de	Moskau						
+10	9100004	ru	Москва						
+11	9100005	de	München						
+12	9100005	zh-CN	慕尼黑						
+13	9200001	hi	मध्य प्रदेश						
+14	9999999	de	Nirgendwo						
+15	9100004	ar	مُوسْكُو						

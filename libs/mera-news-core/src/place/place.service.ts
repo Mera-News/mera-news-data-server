@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Place, PlaceDocument } from '@mera/models/models/place.model';
+import { foldLocalName } from '@mera/shared/search-name/fold-local-name';
 
 const MAX_LIMIT = 15;
 const MIN_QUERY_LENGTH = 2;
@@ -31,28 +32,34 @@ export class PlaceService {
   ) {}
 
   /**
-   * Anchored prefix search over the multikey `search_keys` array, highest
-   * population first. Matching any key (a word-boundary suffix of the name, a
-   * Latin alternate name, or the region) surfaces the place, so "porto santo"
-   * reaches Vila Baleira and "madeira" lists Madeiran towns. Returns [] for
-   * queries shorter than 2 chars; limit is clamped to [1, 15].
-   *
-   * Docs are always seeded with search_keys ⊇ {normalized}, so a single
-   * search_keys filter subsumes the old `normalized` search, so there is no $or fallback.
+   * Anchored prefix search over two multikey arrays, highest population first.
+   * `search_keys` holds the Latin keys (a word-boundary suffix of the name, a
+   * Latin alternate name, or the region), so "porto santo" reaches Vila Baleira
+   * and "madeira" lists Madeiran towns. `local_names` holds the names in the
+   * app's languages and scripts, and is not returned. Returns [] for queries
+   * shorter than 2 chars; limit is clamped to [1, 15].
    */
   async placeSearch(
     query: string,
     limit = 8,
     opts?: { maxTimeMS?: number },
   ): Promise<Place[]> {
-    const trimmed = (query ?? '').trim();
+    // NFC, so a decomposed query still meets the composed `search_keys`.
+    const trimmed = (query ?? '').normalize('NFC').trim();
     if (trimmed.length < MIN_QUERY_LENGTH) return [];
 
     const cappedLimit = Math.min(Math.max(limit, 1), MAX_LIMIT);
-    const prefix = `^${escapeRegex(trimmed.toLowerCase())}`;
+    const prefix = { $regex: `^${escapeRegex(trimmed.toLowerCase())}` };
+    const keys: object[] = [{ search_keys: prefix }];
+    // Folded as `local_names` is stored. A query that folds away to nothing
+    // would match every name, so the length is checked again.
+    const local = foldLocalName(trimmed);
+    if (local.length >= MIN_QUERY_LENGTH)
+      keys.push({ local_names: { $regex: `^${escapeRegex(local)}` } });
 
     const find = this.placeModel
-      .find({ search_keys: { $regex: prefix } })
+      .find({ $or: keys })
+      .select('-local_names')
       .sort({ population: -1 })
       .limit(cappedLimit);
     if (opts?.maxTimeMS) find.maxTimeMS(opts.maxTimeMS);

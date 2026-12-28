@@ -1,0 +1,5 @@
+IN.35	Madhya Pradesh	Madhya Pradesh	9200001
+IN.07	Delhi	Delhi	9200002
+JP.40	Tokyo	Tokyo	9200003
+RU.48	Moscow	Moscow	9200004
+DE.02	Bavaria	Bavaria	9200005

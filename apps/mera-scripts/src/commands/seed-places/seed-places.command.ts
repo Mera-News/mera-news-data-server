@@ -36,6 +36,15 @@ export class SeedPlacesCommand extends CommandRunner {
   }
 
   @Option({
+    flags: '--alternate-names-file <path>',
+    description:
+      'Optional path to GeoNames alternateNamesV2.txt, to find places by their names in other languages',
+  })
+  parseAlternateNamesFile(val: string): string {
+    return val;
+  }
+
+  @Option({
     flags: '--dry-run',
     description: 'Parse and count without writing anything',
   })
@@ -65,6 +74,7 @@ export class SeedPlacesCommand extends CommandRunner {
     await this.service.run({
       file: options.file,
       admin1File: options.admin1File,
+      alternateNamesFile: options.alternateNamesFile,
       dryRun: options.dryRun ?? false,
       limit: options.limit,
     });

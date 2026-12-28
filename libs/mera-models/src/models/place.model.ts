@@ -48,6 +48,14 @@ export class Place {
   @Prop({ type: [String], index: true })
   search_keys!: string[];
 
+  // Names in the app's languages ("भोपाल", "moskau"), folded by
+  // `foldLocalName` and prefix searched by placeSearch. Kept out of `search_keys`, which exact lookups
+  // read: an exonym there would mislead them ("Monaco" is Italian for Munich).
+  // Persistence-only, and absent unless `seed-places` was given an alternate
+  // names file (`default: undefined` keeps an upsert from adding an empty one).
+  @Prop({ type: [String], index: true, default: undefined })
+  local_names?: string[];
+
   @Field(() => Int, { nullable: true })
   @Prop({ required: false })
   population?: number;
