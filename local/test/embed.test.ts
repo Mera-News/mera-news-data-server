@@ -90,6 +90,15 @@ test('local embedder gives vectors of length 1', { skip: process.env.LOCAL_EMBED
   assert.ok(Math.abs(norm(v!) - 1) < 1e-4);
 });
 
+test('local embedder reads one text at a time, so a long one never pads the others', async () => {
+  const { dims } = MODELS[DEFAULT_MODEL]!;
+  const calls: number[] = [];
+  const library = { env: {}, pipeline: async () => async (texts: string[]) => (calls.push(texts.length), { data: new Float32Array(dims).fill(1) }) };
+  const e = await createLocalEmbedder({ model: DEFAULT_MODEL, cacheDir: mkdtempSync(join(tmpdir(), 'embed-')), library });
+  assert.equal((await e.embedPassages(['a', 'b', 'c'])).length, 3);
+  assert.deepEqual(calls, [1, 1, 1]);
+});
+
 describe('model files on a failed load', () => {
   const setup = () => {
     const cacheDir = mkdtempSync(join(tmpdir(), 'embed-cache-'));
