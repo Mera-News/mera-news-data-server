@@ -2,6 +2,7 @@
 // nearest articles by vector, a date window, and text match, fused by rank the
 // way the full server fuses its two search legs.
 import type { Embedder } from '../embed/embedder.ts';
+import { linkedHosts } from '../store/linked.ts';
 import type { Store } from '../store/store.ts';
 
 /** How nearest articles are found. Measured: sqlite-vec answers 100,000 articles in about 34 ms. */
@@ -99,13 +100,16 @@ export function articleRows(store: Store, ids: string[]): Map<string, ArticleRow
   const get = store.db.prepare(
     // As the full server answers: the article's detected language, else the feed's declared one.
     `SELECT a.id, a.title, a.article_url, a.pub_date, COALESCE(a.language_code, f.feed_language_code) AS language_code,
-       a.image_url, a.story_key, f.publication_name, f.feed_url, f.country_code
+       a.image_url, a.story_key, f.publication_name, f.feed_url, f.publication_url, f.id AS feed_id, f.country_code
      FROM articles a JOIN feeds f ON f.id = a.feed_id WHERE a.id = ?`,
   );
   const rows = new Map<string, ArticleRow>();
+  const linked = linkedHosts(store);
   for (const id of ids) {
-    const row = get.get(id) as (ArticleRow & { feed_url: string }) | undefined;
-    if (row) rows.set(id, { ...row, publication_name: row.publication_name || new URL(row.feed_url).hostname });
+    const row = get.get(id) as (ArticleRow & { feed_url: string; publication_url: string | null; feed_id: string }) | undefined;
+    if (!row) continue;
+    const host = linked({ id: row.feed_id, feed_url: row.feed_url, publication_url: row.publication_url }, row.article_url);
+    rows.set(id, { ...row, publication_name: host ?? (row.publication_name || new URL(row.feed_url).hostname) });
   }
   return rows;
 }

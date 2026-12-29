@@ -3,7 +3,7 @@
 // redirects, on bytes and on time, and conditional requests.
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { allowlistedAgents, assertPublicUrl, strictAgents, type AllowList } from './shared.ts';
+import { allowlistedAgents, assertPublicUrl, findEgressRefusal, strictAgents, type AllowList } from './shared.ts';
 
 export const MAX_REDIRECTS = 5;
 export const MAX_BODY_BYTES = 20 * 1024 * 1024;
@@ -79,6 +79,15 @@ function once(url: URL, options: FetchOptions, signal: AbortSignal, agents: type
   });
 }
 
+/** The guard's refusal in plain words. It names the host and never the rest of the address. */
+function refusal(error: Error, url: URL): FetchError {
+  // The guard's message names a server setting when an allow list can lift the refusal.
+  const message = error.message.includes('FEED_FETCH_ALLOW_HOSTS')
+    ? `Mera News does not fetch ${url.host}: it is on this computer or your own network. To allow it in a news store you run yourself, use mera-news-local config set feeds.allowHosts ${url.host}, then restart the store.`
+    : `Mera News does not fetch ${url.host}: only public http and https addresses are read.`;
+  return new FetchError('refused', message);
+}
+
 const header = (value: string | string[] | undefined): string | null => (Array.isArray(value) ? value[0] : value) ?? null;
 
 /** Fetches one feed, following at most MAX_REDIRECTS redirects, each hop checked. */
@@ -91,7 +100,7 @@ export async function fetchFeed(address: string, options: FetchOptions): Promise
     try {
       assertPublicUrl(url, allow);
     } catch (error) {
-      throw new FetchError('refused', (error as Error).message);
+      throw refusal(error as Error, url);
     }
     let answer: Answer;
     try {
@@ -99,8 +108,8 @@ export async function fetchFeed(address: string, options: FetchOptions): Promise
     } catch (error) {
       if (error instanceof FetchError) throw error;
       if (signal.aborted) throw new FetchError('timeout', `The feed did not answer within ${(options.timeoutMs ?? FETCH_TIMEOUT_MS) / 1000} seconds.`);
-      const refusal = (error as { code?: string }).code === 'EGRESS_REFUSED' || (error as { cause?: { code?: string } }).cause?.code === 'EGRESS_REFUSED';
-      if (refusal) throw new FetchError('refused', (error as Error).message);
+      const refused = findEgressRefusal(error);
+      if (refused) throw refusal(refused, url);
       throw new FetchError('network', (error as Error).message);
     }
     if (answer.status >= 300 && answer.status < 400 && answer.status !== 304) {

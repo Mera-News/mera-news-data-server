@@ -17,6 +17,7 @@ import {
   extendSchema,
 } from 'graphql';
 import type { Embedder } from '../embed/embedder.ts';
+import { linkedHosts, linkedId, linkedPublishers, type LinkedPublisher } from '../store/linked.ts';
 import type { FeedRow, Store } from '../store/store.ts';
 import sdl from '../../schema.gql';
 import controlSdl from './control.gql';
@@ -86,6 +87,14 @@ const publicationSource = (f: FeedRow & { created_at?: string; updated_at?: stri
   updatedAt: f.updated_at,
 });
 
+type Linked = ReturnType<typeof linkedHosts>;
+
+/** A feed as the source of one linked site's articles. */
+function linkedSource(f: Parameters<typeof publicationSource>[0], host: string) {
+  const id = linkedId(host);
+  return { ...publicationSource(f), _id: id, newsPublisherId: id, publication_name: host, publication_url: `https://${host}` };
+}
+
 function feedById(store: Store, id: string) {
   return store.db.prepare('SELECT * FROM feeds WHERE id = ?').get(id) as (FeedRow & { created_at: string; updated_at: string }) | undefined;
 }
@@ -99,8 +108,9 @@ function fullArticles(store: Store, ids: string[]): ArticleFull[] {
 }
 
 /** One article as `ArticleWithClusters`: no translation, so `title_en` is the title; no clusters. */
-function withClusters(store: Store, a: ArticleFull) {
+function withClusters(store: Store, linked: Linked, a: ArticleFull) {
   const feed = feedById(store, a.feed_id);
+  const host = feed ? linked(feed, a.article_url) : null;
   return {
     _id: a.id,
     article_url: a.article_url,
@@ -111,7 +121,7 @@ function withClusters(store: Store, a: ArticleFull) {
     language_code: a.language_code ?? feed?.feed_language_code ?? null,
     maxClusterSize: null,
     pubDate: a.pub_date,
-    publication_name: feed ? feed.publication_name || new URL(feed.feed_url).hostname : null,
+    publication_name: host ?? (feed ? feed.publication_name || new URL(feed.feed_url).hostname : null),
     story_key: a.story_key,
     title: a.title,
     title_en: a.title,
@@ -119,8 +129,10 @@ function withClusters(store: Store, a: ArticleFull) {
   };
 }
 
-function newsArticle(store: Store, a: ArticleFull) {
+function newsArticle(store: Store, linked: Linked, a: ArticleFull) {
   const feed = feedById(store, a.feed_id);
+  const host = feed ? linked(feed, a.article_url) : null;
+  const source = feed ? (host ? linkedSource(feed, host) : publicationSource(feed)) : null;
   return {
     _id: a.id,
     article_url: a.article_url,
@@ -131,8 +143,8 @@ function newsArticle(store: Store, a: ArticleFull) {
     image_url: a.image_url,
     original_language_code: a.language_code ?? feed?.feed_language_code ?? null,
     pubDate: a.pub_date,
-    publicationSource: feed ? publicationSource(feed) : null,
-    publicationSourceId: a.feed_id,
+    publicationSource: source,
+    publicationSourceId: source?._id ?? a.feed_id,
     source_uri: feed?.feed_url ?? '',
     story_key: a.story_key,
     title: a.title,
@@ -196,8 +208,9 @@ function newestPage(store: Store, filter: { sql: string; args: (string | number)
     .all(...args, size + 1) as { id: string }[];
   const articles = fullArticles(store, rows.slice(0, size).map((r) => r.id));
   const last = articles.at(-1);
+  const linked = linkedHosts(store);
   return {
-    articles: articles.map((a) => newsArticle(store, a)),
+    articles: articles.map((a) => newsArticle(store, linked, a)),
     itemCursors: articles.map((a) => encodeCursor(a.pub_date, a.id)),
     pageInfo: { endCursor: last ? encodeCursor(last.pub_date, last.id) : null, hasNextPage: rows.length > size, pageSize: articles.length },
   };
@@ -237,11 +250,13 @@ const RESOLVERS: Record<string, Resolver> = {
   },
 
   articlesForTopicsByIds(_p, { articleIds }, { store }) {
-    return { articles: fullArticles(store, articleIds).map((a) => withClusters(store, a)), dailyLimitReached: false, resetAt: null };
+    const linked = linkedHosts(store);
+    return { articles: fullArticles(store, articleIds).map((a) => withClusters(store, linked, a)), dailyLimitReached: false, resetAt: null };
   },
 
   articlesForStories(_p, { articleIds }, { store }) {
-    return { articles: fullArticles(store, articleIds).map((a) => withClusters(store, a)), dailyLimitReached: false, resetAt: null };
+    const linked = linkedHosts(store);
+    return { articles: fullArticles(store, articleIds).map((a) => withClusters(store, linked, a)), dailyLimitReached: false, resetAt: null };
   },
 
   articlesForCountry(_p, { countryCode, first, after, order }, { store }) {
@@ -250,25 +265,30 @@ const RESOLVERS: Record<string, Resolver> = {
   },
 
   articlesForPublisher(_p, { newsPublisherId, first, after, order }, { store }) {
-    return newestPage(store, { sql: 'f.publisher_id = ?', args: [newsPublisherId] }, first, after, order);
+    const stored = store.db.prepare('SELECT 1 FROM publishers WHERE id = ?').get(newsPublisherId);
+    const link = stored ? undefined : linkedPublishers(store).find((p) => p.id === newsPublisherId);
+    const filter = link ? { sql: 'a.id IN (SELECT value FROM json_each(?))', args: [JSON.stringify(link.articleIds)] } : { sql: 'f.publisher_id = ?', args: [newsPublisherId] };
+    return newestPage(store, filter, first, after, order);
   },
 
   articleById(_p, { id }, { store }) {
     const [row] = fullArticles(store, [id]);
-    return row ? newsArticle(store, row) : null;
+    return row ? newsArticle(store, linkedHosts(store), row) : null;
   },
 
   publicationProfile(_p, { newsPublisherId, name, countryCode }, { store }) {
     type Pub = { id: string; name: string; country_code: string | null; website_url: string | null };
-    const pub = (
+    let pub = (
       newsPublisherId
         ? store.db.prepare('SELECT * FROM publishers WHERE id = ?').get(newsPublisherId)
         : name
           ? store.db.prepare(`SELECT * FROM publishers WHERE name = ? ${countryCode ? 'AND country_code = ?' : ''} ORDER BY id LIMIT 1`).get(...(countryCode ? [name, countryCode] : [name]))
           : undefined
     ) as Pub | undefined;
+    const link: LinkedPublisher | undefined = pub ? undefined : linkedPublishers(store).find((p) => (newsPublisherId ? p.id === newsPublisherId : p.host === name));
+    if (link) pub = { id: link.id, name: link.host, country_code: null, website_url: `https://${link.host}` };
     if (!pub) return null;
-    const feeds = store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ? ORDER BY publication_name, feed_url').all(pub.id) as unknown as FeedRow[];
+    const feeds = link?.feeds ?? (store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ? ORDER BY publication_name, feed_url').all(pub.id) as unknown as FeedRow[]);
     return {
       newsPublisherId: pub.id,
       name: pub.name,
@@ -281,7 +301,7 @@ const RESOLVERS: Record<string, Resolver> = {
       languages: [...new Set(feeds.flatMap((f) => (f.feed_language_code ? [f.feed_language_code] : [])))],
       publicationType: null,
       readingScore: null,
-      sourceNames: feeds.map((f) => f.publication_name || new URL(f.feed_url).hostname),
+      sourceNames: link ? [link.host] : feeds.map((f) => f.publication_name || new URL(f.feed_url).hostname),
       subscriptionUri: null,
     };
   },
@@ -340,6 +360,8 @@ const RESOLVERS: Record<string, Resolver> = {
   },
 
   publicationSourcesForNewsPublisher(_p, { publisherId }, { store }) {
+    const link = store.db.prepare('SELECT 1 FROM publishers WHERE id = ?').get(publisherId) ? undefined : linkedPublishers(store).find((p) => p.id === publisherId);
+    if (link) return { publicationSources: link.feeds.map((f) => linkedSource(f, link.host)) };
     const feeds = store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ? ORDER BY publication_name, feed_url').all(publisherId) as unknown as (FeedRow & { created_at: string; updated_at: string })[];
     return { publicationSources: feeds.map(publicationSource) };
   },
@@ -347,14 +369,19 @@ const RESOLVERS: Record<string, Resolver> = {
   searchPublishers(_p, { query, first, after }, { store }) {
     const size = page(first);
     const offset = after ? Number(Buffer.from(after, 'base64url').toString()) || 0 : 0;
-    const rows = store.db
-      .prepare("SELECT * FROM publishers WHERE name LIKE ? ESCAPE '\\' ORDER BY name, id LIMIT ? OFFSET ?")
-      .all(`%${String(query).replace(/[\\%_]/g, (c) => `\\${c}`)}%`, size + 1, offset) as { id: string; name: string; country_code: string | null; website_url: string | null }[];
+    type Pub = { id: string; name: string; country_code: string | null; website_url: string | null; sources?: ReturnType<typeof publicationSource>[] };
+    const stored = store.db
+      .prepare("SELECT * FROM publishers WHERE name LIKE ? ESCAPE '\\'")
+      .all(`%${String(query).replace(/[\\%_]/g, (c) => `\\${c}`)}%`) as unknown as Pub[];
+    const links: Pub[] = linkedPublishers(store)
+      .filter((p) => p.host.includes(String(query).toLowerCase()))
+      .map((p) => ({ id: p.id, name: p.host, country_code: null, website_url: `https://${p.host}`, sources: p.feeds.map((f) => linkedSource(f, p.host)) }));
+    const rows = [...stored, ...links].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1)).slice(offset, offset + size + 1);
     const publishers = rows.slice(0, size).map((p) => ({
       _id: p.id,
       country_code: p.country_code ?? '',
       country_name: null,
-      matchingSources: (store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ?').all(p.id) as unknown as (FeedRow & { created_at: string; updated_at: string })[]).map(publicationSource),
+      matchingSources: p.sources ?? (store.db.prepare('SELECT * FROM feeds WHERE publisher_id = ?').all(p.id) as unknown as (FeedRow & { created_at: string; updated_at: string })[]).map(publicationSource),
       name: p.name,
       subscription_uri: null,
       website_url: p.website_url,

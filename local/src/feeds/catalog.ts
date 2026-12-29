@@ -24,6 +24,28 @@ interface SeedPublication {
   publication_rss_feed_uris: SeedFeed[];
 }
 
+/** Codes the list uses that are not a language code, though only one language can be meant. */
+const LANGUAGE_SPELLINGS: Record<string, string> = { bengali: 'bn', cz: 'cs', jp: 'ja', np: 'ne', tm: 'tk', ua: 'uk', ср: 'sr' };
+/** ISO 639-3 codes in the list that Intl has no name for. */
+const UNNAMED_LANGUAGES = new Set(['nag', 'skr']);
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
+
+/** One code per language (`en_US` is en, `spa` is es, both written Norwegians are no), or null when it names none. */
+function languageCode(raw: string | undefined): string | null {
+  const first = (raw ?? '').trim().toLowerCase().split(/[-_]/)[0]!;
+  try {
+    const code = new Intl.Locale(LANGUAGE_SPELLINGS[first] ?? first).language;
+    if (code === 'nb' || code === 'nn') return 'no';
+    return languageNames.of(code) || UNNAMED_LANGUAGES.has(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The list's key for international publications, and the three letter code a selector uses for it. */
+const INTERNATIONAL = 'GLOBAL';
+const INTERNATIONAL_SELECTOR = 'WLD';
+
 type Selector = { kind: 'all' | 'url' | 'country' | 'language'; value: string; raw: string };
 
 export function parseSelector(raw: string): Selector {
@@ -32,15 +54,19 @@ export function parseSelector(raw: string): Selector {
   const m = /^(country|language):(.+)$/.exec(raw);
   if (!m) throw new CliError('selector_invalid', `"${raw}" is not a feed address, country:<ALPHA3>, language:<code> or all.`);
   const kind = m[1] as 'country' | 'language';
-  return { kind, value: kind === 'country' ? m[2]!.toUpperCase() : m[2]!.toLowerCase(), raw };
+  if (kind === 'language') return { kind, value: m[2]!.toLowerCase(), raw };
+  const country = m[2]!.toUpperCase();
+  return { kind, value: country === INTERNATIONAL_SELECTOR ? INTERNATIONAL : country, raw };
 }
 
 function selects(sel: Selector, feed: SeedFeed, country: string): boolean {
   if (sel.kind === 'all') return true;
   if (sel.kind === 'url') return feed.uri === sel.value;
   if (sel.kind === 'country') return country.toUpperCase() === sel.value;
-  const lang = (feed.language_code ?? '').toLowerCase();
-  return lang === sel.value || lang.startsWith(`${sel.value}-`);
+  const lang = (feed.language_code ?? '').trim().toLowerCase();
+  // A selector with a region or script asks for exactly that.
+  if (sel.value.includes('-')) return lang === sel.value || lang.startsWith(`${sel.value}-`);
+  return (languageCode(lang) ?? lang) === (languageCode(sel.value) ?? sel.value);
 }
 
 /** The shipped list sits at apps/mera-scripts/seed-data, a few folders above the source or the bundle. */
@@ -106,7 +132,7 @@ export function loadFeedList(
       publicationName: pub.publication_name,
       publicationUrl: site,
       countryCode: country,
-      feedLanguageCode: feed.language_code ?? null,
+      feedLanguageCode: languageCode(feed.language_code),
       publisher: { name: pub.publication_name, countryCode: country, websiteUrl: site },
     });
     if (r.created) created++;
@@ -126,7 +152,7 @@ export function starterSets(file?: string): StarterSet[] {
   const data = readList(file ?? defaultFeedFile());
   const counts = new Map<string, StarterSet>();
   const bump = (kind: 'country' | 'language', code: string) => {
-    const selector = `${kind}:${code}`;
+    const selector = `${kind}:${code === INTERNATIONAL ? INTERNATIONAL_SELECTOR : code}`;
     const set = counts.get(selector) ?? { selector, kind, code, publications: 0 };
     set.publications++;
     counts.set(selector, set);
@@ -137,8 +163,8 @@ export function starterSets(file?: string): StarterSet[] {
       if (feeds.length === 0) continue;
       bump('country', country.toUpperCase());
       // A language load takes the publication's first usable feed in that language, so count it once per language.
-      const langs = new Set(feeds.map((f) => (f.language_code ?? '').toLowerCase().split('-')[0]).filter(Boolean));
-      for (const lang of langs) bump('language', lang!);
+      const langs = new Set(feeds.flatMap((f) => languageCode(f.language_code) ?? []));
+      for (const lang of langs) bump('language', lang);
     }
   }
   return [...counts.values()].sort((a, b) => b.publications - a.publications);

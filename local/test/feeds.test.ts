@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -82,8 +82,12 @@ describe('feed discovery', () => {
     });
   });
 
-  it('refuses a private address that is not allowed', async () => {
-    await assert.rejects(discoverFeed(base, { gapMs: 0 }), { code: 'feed_refused' });
+  it('refuses a private address that is not allowed, and says how to allow it', async () => {
+    const host = new URL(base).host;
+    await assert.rejects(discoverFeed(base, { gapMs: 0 }), {
+      code: 'feed_refused',
+      message: `Mera News does not fetch ${host}: it is on this computer or your own network. To allow it in a news store you run yourself, use mera-news-local config set feeds.allowHosts ${host}, then restart the store.`,
+    });
     assert.equal(hits.length, 0);
   });
 
@@ -120,6 +124,31 @@ describe('the feed list', () => {
   it('counts a set as the publications its load takes', () => {
     const store = new Store(join(dir, 'b.db'));
     for (const set of starterSets(LIST)) assert.equal(loadFeedList(store, { only: [set.selector], file: LIST }).loaded, set.publications, set.selector);
+    store.close();
+  });
+
+  it('offers one set per language and country, whatever the list calls it', () => {
+    const file = join(dir, 'spellings.json');
+    const pub = (name: string, language_code: string) => ({
+      publication_name: name,
+      publication_rss_feed_uris: [{ uri: `https://${encodeURIComponent(name)}.example.test/rss`, language_code }],
+    });
+    const codes = ['en', '\n\t EN \n', 'en_US', 'es', 'es_ES', 'spa', 'ger', 'nb', 'no', 'nag', 'urf', 'gp', 'the korea herald', 'ср'];
+    writeFileSync(file, JSON.stringify({ GLOBAL: codes.map((c, i) => pub(`p${i}`, c)) }));
+    const sets = starterSets(file);
+    assert.deepEqual(
+      sets.map((s) => `${s.selector} ${s.code} ${s.publications}`).sort(),
+      ['country:WLD GLOBAL 14', 'language:de de 1', 'language:en en 3', 'language:es es 3', 'language:nag nag 1', 'language:no no 2', 'language:sr sr 1'],
+    );
+    const store = new Store(join(dir, 'c.db'));
+    for (const set of sets) {
+      assert.match(set.selector, /^(country:[A-Z]{3}|language:[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$/);
+      assert.equal(loadFeedList(store, { only: [set.selector], file }).loaded, set.publications, set.selector);
+    }
+    // Stored as the code, not as the list spelled it.
+    assert.deepEqual([...new Set(store.listFeeds().map((f) => f.feed_language_code))].sort(), ['de', 'en', 'es', 'nag', 'no', 'sr', null].sort());
+    // The command's older spelling still loads.
+    assert.equal(loadFeedList(store, { only: ['country:GLOBAL'], file }).loaded, 14);
     store.close();
   });
 });

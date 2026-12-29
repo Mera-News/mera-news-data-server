@@ -50,7 +50,7 @@ export async function discoverFeed(
       return res.status === 'ok' ? res : null;
     } catch (error) {
       if (!(error instanceof FetchError)) throw error;
-      if (error.code === 'refused') throw new CliError('feed_refused', `Mera News does not fetch ${host}: ${error.message}`);
+      if (error.code === 'refused') throw new CliError('feed_refused', error.message);
       if (first && (error.code === 'network' || error.code === 'timeout')) throw new CliError('feed_unreachable', `Mera News could not reach ${host}. Check the address and your connection.`);
       return null;
     } finally {
