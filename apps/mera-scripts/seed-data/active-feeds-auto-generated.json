@@ -171093,24 +171093,6 @@
       ]
     },
     {
-      "publication_name": "TheBareNews",
-      "publication_website_uri": "https://thebarenews.ai",
-      "publication_rss_feed_uris": [
-        {
-          "uri": "https://thebarenews.ai/feed.xml",
-          "is_valid": true,
-          "validation_status": "valid",
-          "category": "General News",
-          "language_code": "en",
-          "language_name": "English"
-        }
-      ],
-      "publication_type": "digital_native",
-      "categories": [
-        "general_news"
-      ]
-    },
-    {
       "publication_name": "BondStats Daily",
       "publication_website_uri": "https://www.bondstats.org/daily/",
       "publication_rss_feed_uris": [
