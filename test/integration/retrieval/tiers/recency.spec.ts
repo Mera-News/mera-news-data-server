@@ -446,6 +446,55 @@ describe('topic matches, newest first, with place-name matches', () => {
     }
   });
 
+  // A client that asks every 60 minutes must not get the answer it got last time.
+  it('caches a followed story for 55 minutes and any other topic for 60', async () => {
+    const searched = 'Delft canal cleanup';
+    const linked = 'Gouda market reform';
+    const loose = 'Leiden museum opening';
+    await seedStory(searched);
+    const linkedId = await seedStory(linked);
+    // A place still pending would keep the ordinary topic only a minute.
+    await seedTopic(api.connection, loose, {
+      place_terms: [],
+      place_terms_version: PLACE_TERMS_PROMPT_VERSION,
+    });
+    const publish = async (text: string, createdAt: Date) =>
+      article(`${text} news`, createdAt, vectorWithScore(text, 0.9));
+    const link = (id: string) =>
+      seedTopicLink(api.connection, linkedId, new Types.ObjectId(id), 0.9);
+    const first: string[] = [];
+    for (const text of [searched, linked, loose])
+      first.push(await publish(text, hoursAgo(2)));
+    await link(first[1]);
+    const ask = async () => [
+      await resolve(searched, true),
+      await resolve(linked, true),
+      await resolve(loose),
+    ];
+    const old = first.map((id) => [id]);
+    expect(await ask()).toEqual(old);
+
+    const second: string[] = [];
+    for (const text of [searched, linked, loose])
+      second.push(await publish(text, hoursAgo(1)));
+    await link(second[1]);
+    const fresh = first.map((id, i) => [second[i], id]);
+
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now');
+    const askAt = (minutes: number) => {
+      now.mockImplementation(() => start + minutes * 60_000);
+      return ask();
+    };
+    try {
+      expect(await askAt(54)).toEqual(old);
+      expect(await askAt(56)).toEqual([fresh[0], fresh[1], old[2]]);
+      expect((await askAt(61))[2]).toEqual(fresh[2]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('keeps the window inside the vector search by default', async () => {
     const text = 'Utrecht cycling lanes';
     await article(

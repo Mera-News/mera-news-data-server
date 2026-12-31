@@ -135,6 +135,9 @@ const CACHE_TTL_MS = 30 * 60 * 1000;
 // A populated topic answer lives an hour: links refresh once an hour (the `:20`
 // linker), so a shorter TTL buys at most one link cycle and costs a reread.
 const TOPIC_CACHE_TTL_MS = 60 * 60 * 1000;
+// A followed story's expires sooner, so a client that asks every hour never
+// gets the answer it got the hour before.
+const STORY_CACHE_TTL_MS = 55 * 60 * 1000;
 // TTL for a topic that resolved to NOTHING (gated to nothing on the warm path, or a
 // vector search with no hit on the cold path). An hour, like TOPIC_CACHE_TTL_MS: a
 // topic with no match cannot acquire one faster than the ingest pipeline runs (hourly,
@@ -1596,11 +1599,11 @@ export class ArticlesForTopicsService {
 
   /** TTL for a populated answer: short while the place anchor is still pending. */
   private async populatedTtl(
+    strict: boolean,
     places: Promise<PlaceAnchor> | null,
   ): Promise<number> {
-    return places && (await places).pending
-      ? PLACE_PENDING_CACHE_TTL_MS
-      : TOPIC_CACHE_TTL_MS;
+    if (places && (await places).pending) return PLACE_PENDING_CACHE_TTL_MS;
+    return strict ? STORY_CACHE_TTL_MS : TOPIC_CACHE_TTL_MS;
   }
 
   async getArticleIdsForTopics(
@@ -2450,7 +2453,11 @@ export class ArticlesForTopicsService {
       };
     });
 
-    await this.cacheManager.set(key, entries, await this.populatedTtl(places));
+    await this.cacheManager.set(
+      key,
+      entries,
+      await this.populatedTtl(strict, places),
+    );
     return entries;
   }
 
@@ -2820,7 +2827,11 @@ export class ArticlesForTopicsService {
       },
     );
 
-    await this.cacheManager.set(key, entries, await this.populatedTtl(places));
+    await this.cacheManager.set(
+      key,
+      entries,
+      await this.populatedTtl(strict, places),
+    );
     return entries;
   }
 
