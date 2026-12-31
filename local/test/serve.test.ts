@@ -267,6 +267,14 @@ describe('serve', () => {
     assert.equal(runs, 0);
   });
 
+  it('does not fetch again and again when the interval is longer than a timer can hold', async () => {
+    let runs = 0;
+    const s = await serveOn(fetchedBefore('month.db', 10), { every: 60 * 24 * 30, ingest: async () => void runs++ });
+    await wait(50);
+    await s.stop();
+    assert.equal(runs, 0);
+  });
+
   it('starts the interval again after a fetch that was asked for', async () => {
     let runs = 0;
     const s = await serveOn(fetchedBefore('again.db', 1 - 1 / 60), { every: 1, ingest: async () => void runs++ });

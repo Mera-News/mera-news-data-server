@@ -138,3 +138,28 @@ test('a model with no measured floors keeps only articles that hold every word',
 test('a followed text with no words keeps only close articles', async () => {
   assert.deepEqual(await titles(STORM, { text: '?!', strictMatch: true }), ['Thousands without power after gales']);
 });
+
+test('a name with an ampersand is one word, not its letters', async () => {
+  const items: Item[] = [
+    ['AT&T cuts prices', 0.8],
+    ["Shoppers can't agree at the till", 0.79],
+  ];
+  assert.deepEqual(await titles(items, { text: 'AT&T', strictMatch: true }), ['AT&T cuts prices']);
+});
+
+test('a Korean name is found with a particle on it, and not inside a longer name', async () => {
+  const items: Item[] = [
+    ['인도에서 총선 시작', 0.8],
+    ['인도, 달 탐사선 발사', 0.79],
+    ['인도네시아 지진', 0.78],
+  ];
+  assert.deepEqual(await titles(items, { text: '인도', strictMatch: true }), ['인도에서 총선 시작', '인도, 달 탐사선 발사']);
+});
+
+test('a Japanese name is not found inside a longer one in the same script', async () => {
+  const items: Item[] = [
+    ['来月インドで総選挙', 0.8],
+    ['インドネシアで地震', 0.79],
+  ];
+  assert.deepEqual(await titles(items, { text: 'インド', strictMatch: true }), ['来月インドで総選挙']);
+});

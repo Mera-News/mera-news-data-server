@@ -197,12 +197,23 @@ export async function topicArticles(
 const UNSPACED = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Khmr}\p{scx=Laoo}\p{scx=Mymr}]/u;
 
 /** Lower case, without the accents of Latin, Greek and Cyrillic; vowel signs of other scripts stay. */
-const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase();
+
+// Korean writes these onto the end of a name: "인도에서" is "in India".
+const KOREAN_PARTICLES = '(?:은|는|이|가|을|를|의|에|에는|에도|에서|에서는|에게|와|과|도|만|로|으로|까지|부터|보다)?';
+
+/** Finds a folded word whole in a folded text, as far as its script marks where a word ends. */
+function wordPattern(word: string): RegExp {
+  // Not in the middle of a longer katakana name: "インド" (India) is not in "インドネシア".
+  const edge = '(?:(?<![ァ-ヺー])|(?![ァ-ヺー]))';
+  if (UNSPACED.test(word)) return new RegExp(`${edge}${word}${edge}`, 'u');
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}${/\p{sc=Hangul}$/u.test(word) ? KOREAN_PARTICLES : ''}(?![\\p{L}\\p{M}\\p{N}])`, 'u');
+}
 
 /** A function giving the share, 0 to 1, of the topic's words that a text holds as whole words. */
 function wordShare(topic: string): (text: string) => number {
-  const words = fold(topic).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  const patterns = words.map((w) => new RegExp(UNSPACED.test(w) ? w : `(?<![\\p{L}\\p{M}\\p{N}])${w}(?![\\p{L}\\p{M}\\p{N}])`, 'u'));
+  // "AT&T" is one word: its letters alone are in any text.
+  const patterns = (fold(topic).match(/[\p{L}\p{M}\p{N}]+(?:&[\p{L}\p{M}\p{N}]+)*/gu) ?? []).map(wordPattern);
   return (text) => {
     const folded = fold(text);
     return patterns.filter((p) => p.test(folded)).length / patterns.length;

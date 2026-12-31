@@ -84,7 +84,8 @@ export async function runServe(options: ServeOptions): Promise<void> {
   let ingest: LocalIngestProgress | null = null;
   let running: Promise<void> | null = null;
   let again = false;
-  const everyMs = options.every ? options.every * 60_000 : null;
+  // A timer holds at most 24.8 days; a longer one would fire at once, over and over.
+  const everyMs = options.every ? Math.min(options.every * 60_000, 2 ** 31 - 1) : null;
   let timer: NodeJS.Timeout | undefined;
   const runOnce = async () => {
     const e = await Promise.race([embedder, stopped]);
