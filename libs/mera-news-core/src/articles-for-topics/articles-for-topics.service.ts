@@ -448,6 +448,24 @@ function mergeById<T extends MatchedRow>(first: T[], second: T[]): T[] {
 }
 
 /**
+ * The newest rows a topic can serve. Rows in `nameOnly` (they name the topic's
+ * place, no search matched them) take only the room the topic's own matches
+ * leave: a country is named in hundreds of articles an hour, and by age alone
+ * they would push out every match. Keeps the order of `rows`.
+ */
+function servableRows<T extends MatchedRow>(
+  rows: T[],
+  nameOnly: Set<string>,
+): T[] {
+  const own = rows.filter((r) => !nameOnly.has(idOf(r))).length;
+  let ownRoom = MAX_TOPIC_ENTRIES;
+  let nameRoom = MAX_TOPIC_ENTRIES - own;
+  return rows.filter(
+    (r) => (nameOnly.has(idOf(r)) ? nameRoom-- : ownRoom--) > 0,
+  );
+}
+
+/**
  * A place's region joins the anchor only when its best `places` match is at
  * least this big: a small namesake is usually the wrong place ("Goa" matches
  * only a Philippine town of 21k, whose region is Bicol). Below it the anchor
@@ -1385,16 +1403,21 @@ export class ArticlesForTopicsService {
    * event-place tag that does not name the place needs the check's place
    * answer.
    */
-  private async applyStoryGates<T>(
+  private async applyStoryGates<T extends MatchedRow>(
     seam: 'warm' | 'cold',
     topicText: string,
-    items: T[],
+    matches: T[],
     place: StoryPlace | null,
     // Ids found by the place-name leg, and those of them no vector search found.
     placeNamed: Set<string> = new Set(),
     nameOnly: Set<string> = new Set(),
   ): Promise<T[]> {
-    if (items.length === 0) return items;
+    if (matches.length === 0) return matches;
+    const placeOnly = isPlaceOnlyFollow(topicText, place);
+    // The article check is paid per article: check only what can be served.
+    const items = placeOnly
+      ? matches.slice(0, MAX_TOPIC_ENTRIES)
+      : servableRows(matches, nameOnly);
     const rows = items as unknown as StoryGateRow[];
 
     let standings = rows.map(() => 'in' as 'in' | 'out' | 'ask');
@@ -1417,7 +1440,6 @@ export class ArticlesForTopicsService {
     // A follow that is only its place keeps every article naming it: the
     // subject check cannot judge a place, and the place gate must not veto
     // the place's own name.
-    const placeOnly = isPlaceOnlyFollow(topicText, place);
     const forced = rows.map((r) => placeOnly && placeNamed.has(idOf(r)));
     const candidates = rows.filter(
       (_, i) => standings[i] !== 'out' && !forced[i],
@@ -1561,13 +1583,14 @@ export class ArticlesForTopicsService {
    * a bump, its window in hours, since it answers more than the loose key, and its
    * floor, so a changed `STORY_MIN_SCORE` drops cached answers. The
    * loose key carries the place-terms prompt version for the same reason.
-   * Both carry `n2`, the newest-first order with the per-kind score floors,
-   * so no answer cached under older rules is served.
+   * Both carry an order segment (`n2`: newest first with the per-kind score
+   * floors; `n3`: a story's own matches before articles that only name its
+   * place), so no answer cached under older rules is served.
    */
   private buildCacheKey(topicText: string, strict = false): string {
     const hash = createHash('sha256').update(topicText).digest('hex');
     return strict
-      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:f${this.floors.story}:n2:${hash}`
+      ? `aft:strict:v${STORY_NAMES_PROMPT_VERSION}:g${STORY_GATES_VERSION}:w${storyKeepMaxAgeMs() / 3600_000}:f${this.floors.story}:n3:${hash}`
       : `aft:pl${PLACE_TERMS_PROMPT_VERSION}:n2:${hash}`;
   }
 
@@ -2352,11 +2375,10 @@ export class ArticlesForTopicsService {
       );
     }
     if (gates) {
-      // The article check is paid per article: check only what can be served.
       linkedArticles = await this.applyStoryGates(
         'warm',
         topicText,
-        linkedArticles.slice(0, MAX_TOPIC_ENTRIES),
+        linkedArticles,
         place,
         placeNamed,
         nameOnly,
@@ -2725,11 +2747,10 @@ export class ArticlesForTopicsService {
         topicText,
         place === undefined
           ? named
-          : // The article check is paid per article: check only what can be served.
-            await this.applyStoryGates(
+          : await this.applyStoryGates(
               'cold',
               topicText,
-              named.slice(0, MAX_TOPIC_ENTRIES),
+              named,
               place,
               placeNamed,
               nameOnly,

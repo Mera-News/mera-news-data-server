@@ -529,4 +529,35 @@ describe('followed-story place and subject gates', () => {
 
     expect(await resolve(text, false)).toEqual([tagged]);
   });
+
+  it('newer articles that only name the country never push out a match of the story', async () => {
+    const text = 'Netherlands femicide';
+    gen.place = { status: 'ok', place: NETHERLANDS };
+    const older = 'Woman killed by her ex in Houten';
+    gen.verdicts = { [older]: [true, true] };
+    const ids = await warmTopic(text, [{ title: older }]);
+    for (let i = 0; i < 200; i++) {
+      gen.verdicts[`Dutch report ${i}`] = [false, true];
+      await article({ title: `Dutch report ${i}` });
+    }
+    expect(await resolve(text)).toEqual([ids[older]]);
+    // They fill what room is left, so the paid check still covers 200 articles.
+    expect(gen.checked).toHaveLength(200);
+  });
+
+  it('keeps an older match on the cold path too', async () => {
+    const text = 'Netherlands femicide cold';
+    gen.place = { status: 'ok', place: NETHERLANDS };
+    const older = 'Man jailed for killing his wife in Venlo';
+    gen.verdicts = { [older]: [true, true] };
+    const [vector] = await new FakeEmbeddingProvider().embed([
+      topicEmbedText(text),
+    ]);
+    const id = await article({ title: older }, vector);
+    for (let i = 0; i < 200; i++) {
+      gen.verdicts[`Dutch note ${i}`] = [false, true];
+      await article({ title: `Dutch note ${i}` });
+    }
+    expect(await resolve(text)).toEqual([id]);
+  });
 });
