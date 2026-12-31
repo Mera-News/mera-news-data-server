@@ -12,6 +12,12 @@ export interface ModelSpec {
   nonCommercial: boolean;
   /** Bytes a first download fetches at `revision`: the q8 ONNX weights, tokenizer and config files. */
   downloadBytes: number;
+  /**
+   * The cosine similarity an article needs to match a `strictMatch` topic (a followed story):
+   * `named` when it holds more than half of the topic's words, `any` when it does not. Measured
+   * per model; without it only an article that holds every word matches.
+   */
+  strictFloors?: { any: number; named: number };
 }
 
 /** Every entry states its licence; a non-commercial one is flagged and announced on download. */
@@ -33,6 +39,7 @@ export const MODELS: Record<string, ModelSpec> = {
     licence: 'CC-BY-NC-4.0',
     nonCommercial: true,
     downloadBytes: 264349656,
+    strictFloors: { any: 0.55, named: 0.5 },
   },
   'e5-small': {
     id: 'e5-small',
@@ -45,6 +52,7 @@ export const MODELS: Record<string, ModelSpec> = {
     licence: 'MIT',
     nonCommercial: false,
     downloadBytes: 135392016,
+    strictFloors: { any: 0.87, named: 0.85 },
   },
   'bge-m3': {
     id: 'bge-m3',

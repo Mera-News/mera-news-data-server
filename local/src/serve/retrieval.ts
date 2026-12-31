@@ -2,6 +2,7 @@
 // nearest articles by vector, a date window, and text match, fused by rank the
 // way the full server fuses its two search legs.
 import type { Embedder } from '../embed/embedder.ts';
+import { MODELS } from '../embed/models.ts';
 import { linkedHosts } from '../store/linked.ts';
 import type { Store } from '../store/store.ts';
 
@@ -190,4 +191,45 @@ export async function topicArticles(
     const row = rows.get(h.id);
     return row ? [{ id: h.id, storyKey: row.story_key }] : [];
   });
+}
+
+// Scripts that put no space between words, so a word is looked for inside the text.
+const UNSPACED = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Khmr}\p{scx=Laoo}\p{scx=Mymr}]/u;
+
+/** Lower case, without the accents of Latin, Greek and Cyrillic; vowel signs of other scripts stay. */
+const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** A function giving the share, 0 to 1, of the topic's words that a text holds as whole words. */
+function wordShare(topic: string): (text: string) => number {
+  const words = fold(topic).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const patterns = words.map((w) => new RegExp(UNSPACED.test(w) ? w : `(?<![\\p{L}\\p{M}\\p{N}])${w}(?![\\p{L}\\p{M}\\p{N}])`, 'u'));
+  return (text) => {
+    const folded = fold(text);
+    return patterns.filter((p) => p.test(folded)).length / patterns.length;
+  };
+}
+
+/**
+ * The articles about one followed story, nearest first, or none. Nothing rates them afterwards,
+ * so a doubtful one is left out: an article matches when it holds every word of the topic, or is
+ * close enough in meaning, with a lower floor when it holds most of the words.
+ */
+export async function storyArticles(
+  store: Store,
+  embedder: Embedder,
+  topic: string,
+  opts: { limit: number; since: string | null },
+): Promise<{ id: string; storyKey: string }[]> {
+  if (!opts.since || opts.limit <= 0) return [];
+  const floors = MODELS[embedder.model]?.strictFloors ?? { any: Infinity, named: Infinity };
+  const share = wordShare(topic);
+  const get = store.db.prepare('SELECT title, description, story_key FROM articles WHERE id = ?');
+  const kept: { id: string; storyKey: string }[] = [];
+  for (const { id, distance } of nearest(store, await embedQueryCached(embedder, topic), MAX_NEAREST, opts.since)) {
+    const row = get.get(id) as { title: string; description: string | null; story_key: string };
+    const held = share(`${row.title}\n${row.description ?? ''}`);
+    if (held === 1 || 1 - distance >= (held > 0.5 ? floors.named : floors.any)) kept.push({ id, storyKey: row.story_key });
+    if (kept.length === opts.limit) break;
+  }
+  return kept;
 }

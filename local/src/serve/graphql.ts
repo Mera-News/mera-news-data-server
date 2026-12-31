@@ -23,7 +23,7 @@ import sdl from '../../schema.gql';
 import controlSdl from './control.gql';
 import { CONTROL_RESOLVERS, CONTROL_FIELDS, type Control } from './control.ts';
 import { MAX_QUERY_FIELDS, queryLimitsRule } from './query-limits.ts';
-import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_DEPTH, MAX_SEARCH_PAGE_LIMIT, personaWindowStart, searchArticles, topicArticles } from './retrieval.ts';
+import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_DEPTH, MAX_SEARCH_PAGE_LIMIT, personaWindowStart, searchArticles, storyArticles, topicArticles } from './retrieval.ts';
 
 export const MAX_QUERY_DEPTH = 12;
 const MAX_PAGE = 100;
@@ -311,8 +311,8 @@ const RESOLVERS: Record<string, Resolver> = {
     const embedder = await readyEmbedder(ctx);
     const since = personaWindowStart(store);
     const topicResults = [];
-    for (const topic of query.topics as { text: string; limit?: number | null }[]) {
-      const hits = embedder ? await topicArticles(store, embedder, topic.text, { limit: topic.limit ?? query.limitPerTopic, since }) : [];
+    for (const topic of query.topics as { text: string; limit?: number | null; strictMatch: boolean }[]) {
+      const hits = embedder ? await (topic.strictMatch ? storyArticles : topicArticles)(store, embedder, topic.text, { limit: topic.limit ?? query.limitPerTopic, since }) : [];
       topicResults.push({
         topicText: topic.text,
         articleIds: hits.map((h) => h.id),
