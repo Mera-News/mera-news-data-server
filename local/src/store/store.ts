@@ -502,6 +502,18 @@ export class Store {
     return row.at;
   }
 
+  /**
+   * When every active feed had been fetched: the time of the one fetched longest ago. Null when
+   * a feed has never been fetched, or when the newest run was cut off or reached no feed.
+   */
+  lastFullFetchAt(): string | null {
+    // By insertion order: start times are wrong after the clock went back.
+    const run = this.db.prepare('SELECT finished_at, feeds_ok FROM ingest_runs ORDER BY rowid DESC LIMIT 1').get() as { finished_at: string | null; feeds_ok: number } | undefined;
+    if (!run?.finished_at || run.feeds_ok === 0) return null;
+    const feeds = this.db.prepare('SELECT MIN(last_fetch_at) AS at, COUNT(*) - COUNT(last_fetch_at) AS never FROM feeds WHERE is_active = 1').get() as { at: string | null; never: number };
+    return feeds.never > 0 ? null : feeds.at;
+  }
+
   articleCount(): number {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM articles').get() as { n: number }).n;
   }

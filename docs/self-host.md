@@ -175,6 +175,9 @@ To fetch new articles while it serves, every hour for example:
 mera-news-local serve --every 60
 ```
 
+The hour counts from the last fetch, across restarts too: a start soon after a fetch does not ask
+the publishers again.
+
 Only one fetch writes at a time; a second `ingest` while one runs stops with a message naming the
 running one.
 

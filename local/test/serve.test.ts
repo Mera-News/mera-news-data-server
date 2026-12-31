@@ -156,6 +156,129 @@ describe('serve', () => {
     assert.deepEqual(s.events.map((e) => e.event).filter((e) => e !== 'model_ready'), ['serve_start', 'serve_stop']);
   });
 
+  /** A store as an earlier session left it: one publication, last fetched `minutes` ago. */
+  function fetchedBefore(name: string, minutes: number, change: (s: Store, feedId: string) => void = () => undefined): string {
+    const own = new Store(join(dir, name));
+    const at = new Date(Date.now() - minutes * 60_000).toISOString();
+    const { id } = own.upsertFeed(publication('harbour'));
+    const run = own.startRun(at);
+    own.recordFetch(id, { at, status: 'ok' });
+    own.finishRun(run, { feedsOk: 1, feedsFailed: 0, articlesNew: 0 }, at);
+    change(own, id);
+    own.close();
+    return name;
+  }
+  const publication = (host: string) => ({ feedUrl: `https://${host}.example.test/rss`, publicationName: host, publicationUrl: null, countryCode: 'GBR', feedLanguageCode: 'en', publisher: { name: host, countryCode: 'GBR', websiteUrl: null } });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('skips the fetch at start when the last one is newer than the interval, and still fetches when asked', async () => {
+    let runs = 0;
+    const s = await serveOn(fetchedBefore('recent.db', 10), { every: 60, ingest: async () => void runs++ });
+    try {
+      await wait(50);
+      assert.equal(runs, 0);
+      await post(s.port, 'mutation { ingestNow { queued } }');
+      await wait(50);
+      assert.equal(runs, 1);
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it('times the next fetch from the last one, not from the start', async () => {
+    let runs = 0;
+    // One minute is over a second after the start.
+    const s = await serveOn(fetchedBefore('soon.db', 1 - 1 / 60), { every: 1, ingest: async () => void runs++ });
+    try {
+      await wait(50);
+      assert.equal(runs, 0);
+      await wait(1200);
+      assert.equal(runs, 1);
+    } finally {
+      await s.stop();
+    }
+  });
+
+  const later = () => new Date(Date.now() + 3 * 3600_000).toISOString();
+  const DUE: Record<string, () => string> = {
+    'the interval has passed': () => fetchedBefore('due-old.db', 61),
+    'nothing was ever fetched': () => {
+      const own = new Store(join(dir, 'due-first.db'));
+      own.upsertFeed(publication('harbour'));
+      own.close();
+      return 'due-first.db';
+    },
+    'a publication was added since': () => fetchedBefore('due-added.db', 10, (own) => void own.upsertFeed(publication('island'))),
+    'only one of the publications was fetched again': () =>
+      fetchedBefore('due-one.db', 90, (own) => {
+        const { id } = own.upsertFeed(publication('island'));
+        const run = own.startRun();
+        own.recordFetch(id, { at: new Date().toISOString(), status: 'ok' });
+        own.finishRun(run, { feedsOk: 1, feedsFailed: 0, articlesNew: 0 });
+      }),
+    'the last fetch was cut off': () =>
+      fetchedBefore('due-cut.db', 10, (own, id) => {
+        own.startRun();
+        own.recordFetch(id, { at: new Date().toISOString(), status: 'ok' });
+      }),
+    'the last fetch reached no publication': () =>
+      fetchedBefore('due-offline.db', 90, (own, id) => {
+        const run = own.startRun();
+        own.recordFetch(id, { at: new Date().toISOString(), status: 'failed', error: 'offline' });
+        own.finishRun(run, { feedsOk: 0, feedsFailed: 1, articlesNew: 0 });
+      }),
+    'the clock went back': () =>
+      fetchedBefore('due-clock.db', 10, (own, id) => {
+        const run = own.startRun(later());
+        own.recordFetch(id, { at: later(), status: 'ok' });
+        own.finishRun(run, { feedsOk: 1, feedsFailed: 0, articlesNew: 0 }, later());
+      }),
+  };
+  for (const [why, make] of Object.entries(DUE)) {
+    it(`fetches at start when ${why}`, async () => {
+      let runs = 0;
+      const s = await serveOn(make(), { every: 60, ingest: async () => void runs++ });
+      await wait(50);
+      await s.stop();
+      assert.equal(runs, 1);
+    });
+  }
+
+  it('skips the fetch at start once one fetch has run after the clock went back', async () => {
+    let runs = 0;
+    const name = fetchedBefore('clock-again.db', 0, (own, id) => {
+      const wrong = own.startRun(later());
+      own.finishRun(wrong, { feedsOk: 1, feedsFailed: 0, articlesNew: 0 }, later());
+      const run = own.startRun();
+      own.recordFetch(id, { at: new Date().toISOString(), status: 'ok' });
+      own.finishRun(run, { feedsOk: 1, feedsFailed: 0, articlesNew: 0 });
+    });
+    const s = await serveOn(name, { every: 60, ingest: async () => void runs++ });
+    await wait(50);
+    await s.stop();
+    assert.equal(runs, 0);
+  });
+
+  it('never fetches by itself without an interval', async () => {
+    let runs = 0;
+    const s = await serveOn(fetchedBefore('asked.db', 5000), { ingest: async () => void runs++ });
+    await wait(50);
+    await s.stop();
+    assert.equal(runs, 0);
+  });
+
+  it('starts the interval again after a fetch that was asked for', async () => {
+    let runs = 0;
+    const s = await serveOn(fetchedBefore('again.db', 1 - 1 / 60), { every: 1, ingest: async () => void runs++ });
+    try {
+      await post(s.port, 'mutation { ingestNow { queued } }');
+      await wait(1200);
+      assert.equal(runs, 1);
+    } finally {
+      await s.stop();
+    }
+  });
+
   it('answers before the model has loaded, and reports the model loading then ready', async () => {
     let release!: (e: typeof embedder) => void;
     const loading = new Promise<typeof embedder>((resolve) => (release = resolve));

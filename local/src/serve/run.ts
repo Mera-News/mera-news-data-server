@@ -16,7 +16,7 @@ export interface ServeOptions {
   /** Runs one ingest with the loaded embedder, reporting through `onEvent`. */
   ingest: (embedder: Embedder, onEvent: (event: IngestEvent) => void) => Promise<unknown>;
   port?: number;
-  /** Minutes between ingests. */
+  /** Minutes between ingests; without it, ingests run only when asked. */
   every?: number;
   /** The control plane's settings; without them the control fields are not served. */
   control?: { dbPath: string; allowHosts: string[]; feedFile?: string };
@@ -35,7 +35,8 @@ const stopSignal = () =>
 
 /**
  * Serves the store on 127.0.0.1 at once, loads the model in the background, and runs
- * ingests one at a time: at start and every `every` minutes, and when asked.
+ * ingests one at a time: `every` minutes after the last one, at start when that time has
+ * passed, and when asked.
  */
 export async function runServe(options: ServeOptions): Promise<void> {
   const { store, onEvent } = options;
@@ -83,6 +84,8 @@ export async function runServe(options: ServeOptions): Promise<void> {
   let ingest: LocalIngestProgress | null = null;
   let running: Promise<void> | null = null;
   let again = false;
+  const everyMs = options.every ? options.every * 60_000 : null;
+  let timer: NodeJS.Timeout | undefined;
   const runOnce = async () => {
     const e = await Promise.race([embedder, stopped]);
     if (!e || stopping) return;
@@ -98,6 +101,7 @@ export async function runServe(options: ServeOptions): Promise<void> {
       again = true;
       return;
     }
+    clearTimeout(timer);
     // A failed model is loaded again once for each new run.
     if (state === 'failed') load();
     running = (async () => {
@@ -113,6 +117,7 @@ export async function runServe(options: ServeOptions): Promise<void> {
       } while (again && !stopping);
     })().finally(() => {
       running = null;
+      if (everyMs !== null && !stopping) timer = setTimeout(kick, everyMs);
     });
   };
 
@@ -145,14 +150,16 @@ export async function runServe(options: ServeOptions): Promise<void> {
   onEvent({ event: 'serve_start', url: `http://127.0.0.1:${server.port}/graphql`, port: server.port, every: options.every ?? null });
   load();
 
-  let timer: NodeJS.Timeout | undefined;
-  if (options.every) {
-    kick();
-    timer = setInterval(kick, options.every * 60_000);
+  if (everyMs !== null) {
+    const last = store.lastFullFetchAt();
+    const age = last ? Date.now() - Date.parse(last) : Infinity;
+    // A restart soon after a fetch asks no publisher again. A time ahead of the clock is no answer.
+    if (age >= 0 && age < everyMs) timer = setTimeout(kick, everyMs - age);
+    else kick();
   }
 
   await stopped;
-  if (timer) clearInterval(timer);
+  clearTimeout(timer);
   await running;
   await server.close();
   onEvent({ event: 'serve_stop' });
