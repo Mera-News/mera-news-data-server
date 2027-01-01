@@ -73,6 +73,10 @@ export class QueueRecorder {
     return Promise.all(jobs.map((j) => this.add(j.name, j.data, j.opts)));
   }
 
+  getWaitingCount() {
+    return Promise.resolve(this.jobs.length);
+  }
+
   upsertJobScheduler(
     id: string,
     repeat: RecordedScheduler['repeat'],

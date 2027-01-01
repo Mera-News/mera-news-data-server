@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { InjectModel } from '@nestjs/mongoose';
+import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { Model, Types } from 'mongoose';
 import {
@@ -26,6 +27,10 @@ import {
 // this window is always strictly inside a topic's lifetime.
 const ACTIVE_TOPIC_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+// `LINK_TOPICS_MAX_PER_RUN`: at the linker's 6 jobs a second, 15,000 topics
+// take about 42 minutes, inside the hour.
+const DEFAULT_MAX_TOPICS_PER_RUN = 15_000;
+
 export interface LinkAllTopicsToClustersResult {
   success: boolean;
   totalTopicsFound: number;
@@ -47,6 +52,7 @@ export class LinkAllTopicsToClustersService {
     private readonly userTopicModel: Model<UserTopicDocument>,
     @InjectModel(StateMachineLinkTopicsToClusters.name)
     private readonly stateMachineLinkTopicsToClustersModel: Model<StateMachineLinkTopicsToClustersDocument>,
+    private readonly config: ConfigService,
   ) {}
 
   async linkAllTopicsToClusters(
@@ -59,28 +65,57 @@ export class LinkAllTopicsToClustersService {
 
     let runId: Types.ObjectId | undefined;
     try {
-      // `_id` projection only: the full document carries the 768-dim
-      // `news_topic_embed` vector and nothing downstream reads anything but the
-      // id, so hydrating every topic vector was pure heap churn.
+      // A second run on top of an unfinished one only lengthens the queue.
+      const waiting = await this.linkTopicQueue.getWaitingCount();
+      if (waiting > 0) {
+        this.logger.warn(
+          `Skipped linking run: ${waiting} jobs of the last one still wait`,
+        );
+        return {
+          success: true,
+          totalTopicsFound: 0,
+          enqueuedWorkers: 0,
+          linkingResultId: '',
+          processedAt: new Date().toISOString(),
+        };
+      }
+
       const activeSince = new Date(Date.now() - ACTIVE_TOPIC_WINDOW_MS);
-      const allTopics = (await this.userTopicModel
-        .find({
-          is_canonical: { $ne: true },
-          $or: [
-            { lastRequestedAt: { $gte: activeSince } },
-            // TRANSITION TOLERANCE: topics written before `lastRequestedAt`
-            // existed carry no activity stamp at all, and Mongo never matches a
-            // missing field with `$gte` — without this clause the hourly run
-            // would link almost nothing between deploy and backfill. A topic
-            // with no stamp yet is treated as active. Once the
-            // `decouple-user-topics` migration has backfilled (and because new
-            // inserts carry a schema default) this clause matches nothing.
-            { lastRequestedAt: { $exists: false } },
-          ],
-        })
-        .select('_id')
-        .lean()
-        .exec()) as unknown as Array<{ _id: Types.ObjectId }>;
+      const limit =
+        Math.max(
+          0,
+          Math.floor(Number(this.config.get('LINK_TOPICS_MAX_PER_RUN'))),
+        ) || DEFAULT_MAX_TOPICS_PER_RUN;
+      const allTopics = await this.userTopicModel.aggregate<{
+        _id: Types.ObjectId;
+      }>([
+        {
+          $match: {
+            is_canonical: { $ne: true },
+            $or: [
+              { lastRequestedAt: { $gte: activeSince } },
+              // TRANSITION TOLERANCE: topics written before `lastRequestedAt`
+              // existed carry no activity stamp at all, and Mongo never matches
+              // a missing field with `$gte` — without this clause the hourly run
+              // would link almost nothing between deploy and backfill. A topic
+              // with no stamp yet is treated as active. Once the
+              // `decouple-user-topics` migration has backfilled (and because new
+              // inserts carry a schema default) this clause matches nothing.
+              { lastRequestedAt: { $exists: false } },
+            ],
+          },
+        },
+        // Over the limit, topics in use longest go first. Projected before the sort, which must never hold the vectors.
+        {
+          $project: {
+            inUseMs: { $subtract: ['$lastRequestedAt', '$createdAt'] },
+            lastRequestedAt: 1,
+          },
+        },
+        { $sort: { inUseMs: -1, lastRequestedAt: -1, _id: 1 } },
+        { $limit: limit },
+        { $project: { _id: 1 } },
+      ]);
       await reporter.progress(40, `Found ${allTopics.length} user topic(s)`);
 
       if (allTopics.length === 0) {

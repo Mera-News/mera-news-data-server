@@ -36,10 +36,12 @@ import { ArticlesForPublicationSourceResponse } from './dto/articles-for-publica
 import { ArticlesForPlaceResponse } from './dto/articles-for-place-response.dto';
 import { EmbeddingSearchResponse } from './dto/embedding-search-response.dto';
 import {
+  clampTopHeadlinesPageSize,
   DEFAULT_PAGE_SIZE,
   HEAVY_ARTICLE_FIELDS_EXCLUSION,
   SOURCE_NAME_MAP_EXCLUSION,
 } from '../constants';
+import { MAX_QUERY_LENGTH } from '../news-search/news-search.service';
 import {
   GLOBAL_SCOPE_KEY,
   toHeadlineScopeKey,
@@ -207,6 +209,7 @@ export class NewsArticleService {
     windowHours: number = TOP_HEADLINES_WINDOW_HOURS,
     skip = 0,
   ): Promise<ArticlesForPublicationSourceResponse> {
+    first = clampTopHeadlinesPageSize(first);
     const cutoff = new Date(Date.now() - windowHours * MS_PER_HOUR);
 
     // One filter covers `articlesForPublicationSource`, `articlesForPublisher`
@@ -1113,8 +1116,10 @@ export class NewsArticleService {
     numCandidates = 5000,
     cutoffHours?: number,
   ): Promise<EmbeddingSearchResponse> {
+    // Cut, not refused: older callers send any length.
+    limit = clampTopHeadlinesPageSize(limit);
     const [queryEmbedding] = await this.embeddingProvider.embed(
-      [queryText],
+      [queryText.slice(0, MAX_QUERY_LENGTH)],
       undefined,
       'retrieval.query',
     );

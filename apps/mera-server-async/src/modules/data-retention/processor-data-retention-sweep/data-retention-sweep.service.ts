@@ -55,6 +55,9 @@ export interface DataRetentionSweepResult {
 // 16MB doc limit.
 const ID_BATCH_SIZE = 10_000;
 
+// An override applies to every rule of the run, so a typo must not empty the collections.
+const MIN_OVERRIDE_MAX_AGE_MS = 60 * 60 * 1000;
+
 export const RETENTION_RULES_LIST = 'RETENTION_RULES_LIST';
 
 @Injectable()
@@ -77,6 +80,12 @@ export class DataRetentionSweepService {
     signal: AbortSignal,
     reporter: JobReporter = NOOP_JOB_REPORTER,
   ): Promise<DataRetentionSweepResult> {
+    if (
+      data.overrideMaxAgeMs != null &&
+      !(data.overrideMaxAgeMs >= MIN_OVERRIDE_MAX_AGE_MS)
+    ) {
+      throw new Error('overrideMaxAgeMs must be at least one hour');
+    }
     const onlyModels = data.onlyModels && new Set(data.onlyModels);
     const results: RuleSweepResult[] = [];
 

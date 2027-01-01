@@ -22,7 +22,11 @@ import {
   PublisherSearchHit,
   SearchPublishersResponse,
 } from './dto/search-publishers.dto';
-import { DEFAULT_PAGE_SIZE } from '../constants';
+import {
+  clampTopHeadlinesPageSize,
+  DEFAULT_PAGE_SIZE,
+  MAX_PUBLISHERS_PAGE_SIZE,
+} from '../constants';
 
 const SEARCH_MIN_QUERY_LENGTH = 2;
 const SEARCH_MAX_QUERY_LENGTH = 100;
@@ -72,6 +76,7 @@ export class NewsPublisherService {
     first: number = DEFAULT_PAGE_SIZE,
     after?: string,
   ): Promise<NewsPublishersResponse> {
+    first = clampTopHeadlinesPageSize(first, MAX_PUBLISHERS_PAGE_SIZE);
     const matchQuery: QueryFilter<NewsPublisherDocument> = {
       is_active: true,
     };
@@ -176,7 +181,7 @@ export class NewsPublisherService {
       );
     }
 
-    const safeFirst = Math.max(1, first);
+    const safeFirst = clampTopHeadlinesPageSize(first);
     // Both scans are unindexed, so a caller that exposes this to strangers can bound them.
     const scanOptions = opts?.maxTimeMS ? { maxTimeMS: opts.maxTimeMS } : {};
     const rx = new RegExp(escapeRegex(trimmed), 'i');

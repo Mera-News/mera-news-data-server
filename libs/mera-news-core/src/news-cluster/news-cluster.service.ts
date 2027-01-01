@@ -27,7 +27,8 @@ import { EMBEDDING_PROVIDER, type EmbeddingProvider } from '@mera/news-core';
 import { NewsClustersResponse } from './dto/news-clusters-response.dto';
 import { ClusterArticlesConnection } from './dto/cluster-articles-connection.dto';
 import { ClusterMembership } from '../articles-for-topics/dto/articles-for-topics.dto';
-import { DEFAULT_PAGE_SIZE } from '../constants';
+import { clampTopHeadlinesPageSize, DEFAULT_PAGE_SIZE } from '../constants';
+import { MAX_QUERY_LENGTH } from '../news-search/news-search.service';
 
 const OBJECT_ID_HEX = /^[0-9a-f]{24}$/i;
 
@@ -83,9 +84,13 @@ export class NewsClusterService {
     after: string | undefined,
     exposeScores: boolean,
   ): Promise<ClusterArticlesConnection> {
-    const pageSize = Math.min(
-      first ?? MAX_ARTICLES_PER_CLUSTER_PAGE,
-      MAX_ARTICLES_PER_CLUSTER_PAGE,
+    // At least 0: Mongo reads a negative limit as its size.
+    const pageSize = Math.max(
+      Math.min(
+        first ?? MAX_ARTICLES_PER_CLUSTER_PAGE,
+        MAX_ARTICLES_PER_CLUSTER_PAGE,
+      ),
+      0,
     );
 
     const linkMatch: QueryFilter<ClusterArticleLinkDocument> = {
@@ -345,7 +350,9 @@ export class NewsClusterService {
     first: number = DEFAULT_PAGE_SIZE,
     after?: string,
   ): Promise<NewsClustersResponse> {
-    const [embedding] = await this.embeddingProvider.embed([topicText]);
+    const [embedding] = await this.embeddingProvider.embed([
+      topicText.slice(0, MAX_QUERY_LENGTH),
+    ]);
 
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const articles = await this.newsArticleModel
@@ -404,6 +411,7 @@ export class NewsClusterService {
     first: number,
     after?: string,
   ): Promise<NewsClustersResponse> {
+    first = clampTopHeadlinesPageSize(first);
     if (after) {
       const cursorPayload = decodeCursor<BaseCursorPayload>(after);
       if (cursorPayload) {

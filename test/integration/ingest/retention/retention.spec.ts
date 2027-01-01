@@ -72,6 +72,26 @@ describe('data retention sweep', () => {
     expect(await count('TopicArticleLink', freshId)).toBe(1);
   });
 
+  it.each([0, -DAY, 60_000, Number.NaN])(
+    'refuses a max age of %p and deletes nothing',
+    async (overrideMaxAgeMs) => {
+      const articles = harness.connection.model('NewsArticle');
+      await articles.collection.insertOne({
+        title: 'fresh',
+        article_url: 'https://news.example.test/fresh',
+        createdAt: new Date(Date.now() - 5 * 60_000),
+      });
+      await expect(
+        harness.runJob(QueueName.DATA_RETENTION_SWEEP, {
+          onlyModels: ['NewsArticle'],
+          overrideMaxAgeMs,
+          skipOrphans: true,
+        }),
+      ).rejects.toThrow('overrideMaxAgeMs');
+      expect(await articles.countDocuments()).toBe(1);
+    },
+  );
+
   it('keeps an article a followed story linked until the keep age, and the rest for 48 hours', async () => {
     const { connection } = harness;
     const at = (hours: number) => new Date(Date.now() - hours * 3600_000);

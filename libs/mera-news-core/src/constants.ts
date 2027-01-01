@@ -7,6 +7,20 @@
  */
 export const DEFAULT_PAGE_SIZE = 20;
 
+/** `first` is clamped to this, never refused. */
+export const MAX_TOP_HEADLINES_PAGE_SIZE = 200;
+
+/** The app asks for 300 publishers of one country at once. */
+export const MAX_PUBLISHERS_PAGE_SIZE = 500;
+
+export function clampTopHeadlinesPageSize(
+  first: number,
+  max: number = MAX_TOP_HEADLINES_PAGE_SIZE,
+): number {
+  const n = Number.isFinite(first) ? Math.floor(first) : DEFAULT_PAGE_SIZE;
+  return Math.min(Math.max(n, 1), max);
+}
+
 /**
  * `$project` exclusion for every news-article aggregate that does not already
  * project by inclusion. `Model.aggregate()` bypasses Mongoose `select: false`,

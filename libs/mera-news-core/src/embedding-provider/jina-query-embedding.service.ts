@@ -70,8 +70,8 @@ export class JinaQueryEmbeddingService implements EmbeddingProvider {
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`Jina API ${res.status}: ${body.slice(0, 300)}`);
+      // No reply body: it can repeat the query, and errors are logged.
+      throw new Error(`Jina API ${res.status}`);
     }
 
     const json = (await res.json()) as JinaEmbeddingResponse;

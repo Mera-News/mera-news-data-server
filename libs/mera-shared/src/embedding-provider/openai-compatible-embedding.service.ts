@@ -56,7 +56,7 @@ export class OpenAiCompatibleEmbeddingService implements EmbeddingProvider {
 
   async embed(
     texts: string[],
-    _task: EmbeddingTask,
+    task: EmbeddingTask,
     signal?: AbortSignal,
   ): Promise<number[][]> {
     if (texts.length === 0) return [];
@@ -64,7 +64,7 @@ export class OpenAiCompatibleEmbeddingService implements EmbeddingProvider {
     let attempt = 0;
     for (;;) {
       try {
-        return await this.embedOnce(texts, signal);
+        return await this.embedOnce(texts, task, signal);
       } catch (err) {
         const transient =
           !signal?.aborted &&
@@ -81,6 +81,7 @@ export class OpenAiCompatibleEmbeddingService implements EmbeddingProvider {
 
   private async embedOnce(
     texts: string[],
+    task: EmbeddingTask,
     signal?: AbortSignal,
   ): Promise<number[][]> {
     const headers: Record<string, string> = {
@@ -105,9 +106,11 @@ export class OpenAiCompatibleEmbeddingService implements EmbeddingProvider {
     }
 
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
+      // A query's reply body can repeat it, and errors are logged.
+      const body =
+        task === 'retrieval.query' ? '' : await res.text().catch(() => '');
       const e = new Error(
-        `Embedding API ${res.status}: ${body.slice(0, 300)}`,
+        `Embedding API ${res.status}${body && `: ${body.slice(0, 300)}`}`,
       ) as Error & { transient?: boolean };
       e.transient = res.status === 429 || res.status >= 500;
       throw e;

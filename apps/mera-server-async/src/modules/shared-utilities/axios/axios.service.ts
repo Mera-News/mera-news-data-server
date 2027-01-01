@@ -413,7 +413,8 @@ export class AxiosService {
           new URL(url);
           return true;
         } catch {
-          this.logger.warn(`Invalid proxy URL skipped: ${url}`);
+          // Never the address: it holds the proxy's password.
+          this.logger.warn('Invalid proxy URL skipped');
           return false;
         }
       });

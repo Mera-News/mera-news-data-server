@@ -425,6 +425,7 @@ The settings this guide uses:
 | `NEWS_API_PORT` | no | `3002` | news API | The news API's port. |
 | `NEWS_API_OPEN_RATE_LIMIT` | no | `60` | news API | Requests a minute per address in open mode. |
 | `MERA_NEWS_API_KEY` | unless open | | news API | The key callers send as `x-api-key`. Without it, and without open mode, the news API does not start. |
+| `LINK_TOPICS_MAX_PER_RUN` | no | `15000` | worker | The most topics one hourly linking run takes. Over it, topics in use longest go first. |
 | `LOCAL_SCHEDULES` | no | `false` | worker | `true` runs the hourly jobs inside the worker. |
 | `PLACE_TAGS_ENABLED` | no | `false` | worker | `true` marks which towns and provinces each new story is news of, which `articlesForPlace` lists. Needs the place names loaded with `seed-places`. |
 | `SEARCH_INDEX_CREATE` | no | `true` | worker | `false` never creates a search index. |

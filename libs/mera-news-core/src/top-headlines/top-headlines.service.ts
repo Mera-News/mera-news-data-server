@@ -16,7 +16,11 @@ import {
 } from '@mera/models/models/news-cluster.model';
 import { SERVABLE_URL_SECURITY_FILTER } from '@mera/shared/url/url-security';
 import { NewsArticleService } from '../news-article/news-article.service';
-import { DEFAULT_PAGE_SIZE } from '../constants';
+import {
+  clampTopHeadlinesPageSize,
+  DEFAULT_PAGE_SIZE,
+  MAX_TOP_HEADLINES_PAGE_SIZE,
+} from '../constants';
 import { decodeOffsetCursor, encodeOffsetCursor } from './offset-cursor';
 import { toHeadlineScopeKey } from '../headline-scope/headline-scope-key';
 import {
@@ -38,6 +42,8 @@ interface HeadlineEntryMeta {
   publisherCount?: number | null;
 }
 
+export { clampTopHeadlinesPageSize, MAX_TOP_HEADLINES_PAGE_SIZE };
+
 /** Where a hydrated slice sits in its list, for the per-headline cursors. */
 interface SlicePosition {
   offset: number;
@@ -45,16 +51,8 @@ interface SlicePosition {
   builtAt?: Date | null;
 }
 
-/** `first` is clamped to this, never refused. */
-export const MAX_TOP_HEADLINES_PAGE_SIZE = 200;
-
 /** `$slice` takes a 32-bit position. */
 const MAX_SLICE_POSITION = 2 ** 31 - 1;
-
-export function clampTopHeadlinesPageSize(first: number): number {
-  const n = Number.isFinite(first) ? Math.floor(first) : DEFAULT_PAGE_SIZE;
-  return Math.min(Math.max(n, 1), MAX_TOP_HEADLINES_PAGE_SIZE);
-}
 
 @Injectable()
 export class TopHeadlinesService {
